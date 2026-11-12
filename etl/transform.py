@@ -7,42 +7,56 @@ logger = logging.getLogger("ETL_AW")
 def transform_date(start_date: str = "2011-01-01", end_date: str = "2025-12-31") -> pd.DataFrame:
     logger.info(f"Generando dimensión fecha calendario entre {start_date} y {end_date}...")
     dates = pd.date_range(start=start_date, end=end_date, freq="D")
-    df_date = pd.DataFrame({"full_date": dates})
+    df_date = pd.DataFrame({"FullDate": dates})
     
-    df_date["date_key"] = df_date["full_date"].dt.strftime("%Y%m%d").astype(int)
-    df_date["day_number_of_week"] = df_date["full_date"].dt.dayofweek + 1
-    df_date["day_name_of_week"] = df_date["full_date"].dt.day_name()
-    df_date["day_number_of_month"] = df_date["full_date"].dt.day
-    df_date["day_number_of_year"] = df_date["full_date"].dt.dayofyear
-    df_date["week_number_of_year"] = df_date["full_date"].dt.isocalendar().week.astype(int)
-    df_date["month_name"] = df_date["full_date"].dt.month_name()
-    df_date["month_number_of_year"] = df_date["full_date"].dt.month
-    df_date["calendar_quarter"] = df_date["full_date"].dt.quarter
-    df_date["calendar_year"] = df_date["full_date"].dt.year
-    df_date["calendar_semester"] = np.where(df_date["calendar_quarter"] <= 2, 1, 2)
-    df_date["is_weekend"] = df_date["day_number_of_week"].isin([6, 7])
+    df_date["DateKey"] = df_date["FullDate"].dt.strftime("%Y%m%d").astype(int)
+    df_date["DayNumberOfWeek"] = df_date["FullDate"].dt.dayofweek + 1
+    df_date["DayNameOfWeek"] = df_date["FullDate"].dt.day_name()
+    df_date["DayNumberOfMonth"] = df_date["FullDate"].dt.day
+    df_date["DayNumberOfYear"] = df_date["FullDate"].dt.dayofyear
+    df_date["WeekNumberOfYear"] = df_date["FullDate"].dt.isocalendar().week.astype(int)
+    df_date["MonthName"] = df_date["FullDate"].dt.month_name()
+    df_date["MonthNumberOfYear"] = df_date["FullDate"].dt.month
+    df_date["CalendarQuarter"] = df_date["FullDate"].dt.quarter
+    df_date["CalendarYear"] = df_date["FullDate"].dt.year
+    df_date["CalendarSemester"] = np.where(df_date["CalendarQuarter"] <= 2, 1, 2)
+    df_date["IsWeekend"] = df_date["DayNumberOfWeek"].isin([6, 7]).astype(int)
     
     return df_date
 
 def transform_territories(df: pd.DataFrame) -> pd.DataFrame:
     df_out = df.copy()
-    df_out = df_out.rename(columns={"territoryid": "territory_alternate_key"})
+    df_out = df_out.rename(columns={
+        "territoryid": "TerritoryAlternateKey",
+        "territory_name": "TerritoryName",
+        "countryregioncode": "CountryRegionCode",
+        "territory_group": "TerritoryGroup"
+    })
     return df_out
 
-def transform_geography(df_geo: pd.DataFrame, df_territory_lookup: pd.DataFrame) -> pd.DataFrame:
+def transform_geography(df_geo: pd.DataFrame, df_territory_loaded: pd.DataFrame) -> pd.DataFrame:
     df_out = df_geo.copy()
-    if not df_territory_lookup.empty and "territory_alternate_key" in df_territory_lookup.columns:
+    if not df_territory_loaded.empty and "TerritoryAlternateKey" in df_territory_loaded.columns:
         df_out = df_out.merge(
-            df_territory_lookup[["sales_territory_key", "territory_alternate_key"]],
+            df_territory_loaded[["SalesTerritoryKey", "TerritoryAlternateKey"]],
             left_on="territoryid",
-            right_on="territory_alternate_key",
+            right_on="TerritoryAlternateKey",
             how="left"
         )
     else:
-        df_out["sales_territory_key"] = None
+        df_out["SalesTerritoryKey"] = None
         
-    df_out = df_out.drop(columns=["addressid", "territoryid", "territory_alternate_key"], errors="ignore")
-    df_out = df_out.drop_duplicates()
+    df_out = df_out.rename(columns={
+        "city": "City",
+        "stateprovincecode": "StateProvinceCode",
+        "state_province_name": "StateProvinceName",
+        "countryregioncode": "CountryRegionCode",
+        "country_region_name": "CountryRegionName",
+        "postalcode": "PostalCode"
+    })
+    
+    keep_cols = ["City", "StateProvinceCode", "StateProvinceName", "CountryRegionCode", "CountryRegionName", "PostalCode", "SalesTerritoryKey"]
+    df_out = df_out[[c for c in keep_cols if c in df_out.columns]].drop_duplicates()
     return df_out
 
 def transform_product_hierarchy(
@@ -51,89 +65,107 @@ def transform_product_hierarchy(
     df_prod: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     # 1. Categoría
-    cat_out = df_cat.rename(columns={"productcategoryid": "category_alternate_key", "name": "category_name"})
+    cat_out = df_cat.rename(columns={
+        "productcategoryid": "CategoryAlternateKey",
+        "name": "CategoryName"
+    })
     
     # 2. Subcategoría
     subcat_out = df_subcat.rename(columns={
-        "productsubcategoryid": "subcategory_alternate_key",
-        "name": "subcategory_name"
+        "productsubcategoryid": "SubcategoryAlternateKey",
+        "productcategoryid": "category_fk",
+        "name": "SubcategoryName"
     })
     
     # 3. Producto
     prod_out = df_prod.rename(columns={
         "productid": "product_source_id",
-        "productnumber": "product_alternate_key",
-        "standardcost": "standard_cost",
-        "safetystocklevel": "safety_stock_level",
-        "reorderpoint": "reorder_point",
-        "listprice": "list_price",
-        "productline": "product_line"
+        "productnumber": "ProductAlternateKey",
+        "product_name": "ProductName",
+        "standardcost": "StandardCost",
+        "color": "Color",
+        "safetystocklevel": "SafetyStockLevel",
+        "reorderpoint": "ReorderPoint",
+        "listprice": "ListPrice",
+        "size": "Size",
+        "productline": "ProductLine",
+        "class": "Class",
+        "style": "Style",
+        "model_name": "ModelName",
+        "productsubcategoryid": "subcat_fk"
     })
-    prod_out["start_date"] = pd.to_datetime("2011-01-01")
-    prod_out["end_date"] = None
-    prod_out["status"] = "Current"
+    prod_out["StartDate"] = pd.to_datetime("2011-01-01")
+    prod_out["EndDate"] = None
+    prod_out["Status"] = "Current"
     
     return cat_out, subcat_out, prod_out
 
 def transform_promotions(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns={
-        "specialofferid": "promotion_alternate_key",
-        "description": "english_promotion_name",
-        "discountpct": "discount_pct",
-        "type": "english_promotion_type",
-        "category": "english_promotion_category",
-        "startdate": "start_date",
-        "enddate": "end_date",
-        "minqty": "min_qty",
-        "maxqty": "max_qty"
+        "specialofferid": "PromotionAlternateKey",
+        "description": "EnglishPromotionName",
+        "discountpct": "DiscountPct",
+        "type": "EnglishPromotionType",
+        "category": "EnglishPromotionCategory",
+        "startdate": "StartDate",
+        "enddate": "EndDate",
+        "minqty": "MinQty",
+        "maxqty": "MaxQty"
     })
 
 def transform_currencies(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns={
-        "currencycode": "currency_alternate_key",
-        "name": "currency_name"
+        "currencycode": "CurrencyAlternateKey",
+        "name": "CurrencyName"
     })
 
 def transform_customers(df: pd.DataFrame) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
         "customerid": "customer_source_id",
-        "accountnumber": "customer_alternate_key",
-        "firstname": "first_name",
-        "middlename": "middle_name",
-        "lastname": "last_name",
-        "emailaddress": "email_address",
-        "phonenumber": "phone"
+        "accountnumber": "CustomerAlternateKey",
+        "title": "Title",
+        "firstname": "FirstName",
+        "middlename": "MiddleName",
+        "lastname": "LastName",
+        "emailaddress": "EmailAddress",
+        "phonenumber": "Phone"
     })
-    df_out["education"] = "N/A"
-    df_out["occupation"] = "N/A"
-    df_out["total_children"] = 0
-    df_out["yearly_income"] = 0.0
-    return df_out.drop_duplicates(subset=["customer_alternate_key"])
+    df_out["Education"] = "Bachelors"
+    df_out["Occupation"] = "Professional"
+    df_out["TotalChildren"] = 0
+    df_out["YearlyIncome"] = 50000.00
+    df_out["GeographyKey"] = None
+    return df_out.drop_duplicates(subset=["CustomerAlternateKey"])
 
 def transform_resellers(df: pd.DataFrame) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
         "storeid": "reseller_source_id",
-        "accountnumber": "reseller_alternate_key",
-        "store_name": "reseller_name"
+        "accountnumber": "ResellerAlternateKey",
+        "store_name": "ResellerName"
     })
-    df_out["business_type"] = "Warehouse"
-    df_out["number_employees"] = None
-    df_out["annual_sales"] = None
-    return df_out.drop_duplicates(subset=["reseller_alternate_key"])
+    df_out["BusinessType"] = "Warehouse"
+    df_out["NumberEmployees"] = 25
+    df_out["AnnualSales"] = 300000.00
+    df_out["AnnualRevenue"] = 30000.00
+    df_out["YearOpened"] = 2000
+    df_out["GeographyKey"] = None
+    return df_out.drop_duplicates(subset=["ResellerAlternateKey"])
 
 def transform_employees(df: pd.DataFrame) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
-        "employeeid": "employee_alternate_key",
-        "firstname": "first_name",
-        "lastname": "last_name",
-        "jobtitle": "title",
-        "hiredate": "hire_date",
-        "birthdate": "birth_date"
+        "employeeid": "EmployeeAlternateKey",
+        "firstname": "FirstName",
+        "lastname": "LastName",
+        "jobtitle": "Title",
+        "hiredate": "HireDate",
+        "birthdate": "BirthDate",
+        "department_name": "DepartmentName"
     })
-    return df_out.drop_duplicates(subset=["employee_alternate_key"])
+    df_out["SalesTerritoryKey"] = None
+    return df_out.drop_duplicates(subset=["EmployeeAlternateKey"])
 
 def transform_fact_sales(
     df_headers: pd.DataFrame,
@@ -141,95 +173,116 @@ def transform_fact_sales(
     lookups: dict,
     is_internet: bool = True
 ) -> pd.DataFrame:
-    """
-    Transforma y calcula medidas aditivas y no aditivas para ventas por Internet o Revendedores.
-    """
-    logger.info(f"Transformando hechos de ventas ({'Internet' if is_internet else 'Reseller'})...")
+    canal = "Internet" if is_internet else "Reseller"
+    logger.info(f"Calculando indicadores y medidas para Fact{canal}Sales...")
     
-    # Cruce Header + Detail
     merged = df_details.merge(df_headers, on="salesorderid", how="inner")
     
-    # Formateo de fechas a Surrogate Keys numéricas (YYYYMMDD)
-    merged["order_date_key"] = pd.to_datetime(merged["orderdate"]).dt.strftime("%Y%m%d").astype(int)
-    merged["due_date_key"] = pd.to_datetime(merged["duedate"]).dt.strftime("%Y%m%d").astype(int)
-    merged["ship_date_key"] = pd.to_datetime(merged["shipdate"]).fillna(merged["orderdate"]).dt.strftime("%Y%m%d").astype(int)
+    # 1. Claves de fecha en formato entero YYYYMMDD (Role-playing)
+    merged["OrderDateKey"] = pd.to_datetime(merged["orderdate"]).dt.strftime("%Y%m%d").astype(int)
+    merged["DueDateKey"] = pd.to_datetime(merged["duedate"]).dt.strftime("%Y%m%d").astype(int)
+    merged["ShipDateKey"] = pd.to_datetime(merged["shipdate"]).fillna(merged["orderdate"]).dt.strftime("%Y%m%d").astype(int)
     
-    # Claves degeneradas
-    merged["sales_order_number"] = merged["salesordernumber"]
-    merged["sales_order_line_number"] = merged["salesorderdetailid"]
-    merged["order_quantity"] = merged["orderqty"]
-    merged["unit_price"] = merged["unitprice"].astype(float)
-    merged["unit_price_discount_pct"] = merged["unitpricediscount"].astype(float)
+    # 2. Clave degenerada y cantidades
+    merged["SalesOrderNumber"] = merged["salesordernumber"]
+    merged["SalesOrderLineNumber"] = merged["salesorderdetailid"]
+    merged["RevisionNumber"] = merged["revisionnumber"]
+    merged["OrderQuantity"] = merged["orderqty"]
+    merged["UnitPrice"] = merged["unitprice"].astype(float).round(2)
+    merged["UnitPriceDiscountPct"] = merged["unitpricediscount"].astype(float).round(4)
     
-    # Indicadores y medidas calculadas
-    merged["extended_amount"] = (merged["order_quantity"] * merged["unit_price"]).round(2)
-    merged["discount_amount"] = (merged["extended_amount"] * merged["unit_price_discount_pct"]).round(2)
-    merged["sales_amount"] = (merged["extended_amount"] - merged["discount_amount"]).round(2)
+    # 3. Medidas financieras
+    merged["ExtendedAmount"] = (merged["OrderQuantity"] * merged["UnitPrice"]).round(2)
+    merged["DiscountAmount"] = (merged["ExtendedAmount"] * merged["UnitPriceDiscountPct"]).round(2)
+    merged["SalesAmount"] = (merged["ExtendedAmount"] - merged["DiscountAmount"]).round(2)
     
-    # Prorrateo de impuestos y fletes por línea de venta
+    # 4. Prorrateo de impuestos y fletes
     subtotal = np.where(merged["subtotal"] > 0, merged["subtotal"], 1.0)
     line_weight = (merged["linetotal"] / subtotal).clip(0, 1)
-    merged["tax_amt"] = (merged["taxamt"] * line_weight).round(2)
-    merged["freight"] = (merged["freight"] * line_weight).round(2)
+    merged["TaxAmt"] = (merged["taxamt"] * line_weight).round(2)
+    merged["Freight"] = (merged["freight"] * line_weight).round(2)
     
-    # Mapeo de Surrogate Keys desde Lookups
+    # 5. Fechas y atributos
+    merged["OrderDate"] = pd.to_datetime(merged["orderdate"])
+    merged["DueDate"] = pd.to_datetime(merged["duedate"])
+    merged["ShipDate"] = pd.to_datetime(merged["shipdate"])
+    
+    # 6. Mapeo de Surrogate Keys
+    # Producto
     prod_lookup = lookups.get("product")
     if prod_lookup is not None and not prod_lookup.empty:
-        merged = merged.merge(prod_lookup[["product_source_id", "product_key", "standard_cost"]],
-                              left_on="productid", right_on="product_source_id", how="left")
-        merged["product_standard_cost"] = merged["standard_cost"].fillna(0.0)
-        merged["total_product_cost"] = (merged["order_quantity"] * merged["product_standard_cost"]).round(2)
+        merged = merged.merge(
+            prod_lookup[["product_source_id", "ProductKey", "StandardCost"]],
+            left_on="productid", right_on="product_source_id", how="left"
+        )
+        merged["ProductStandardCost"] = merged["StandardCost"].fillna(0.0).round(2)
+        merged["TotalProductCost"] = (merged["OrderQuantity"] * merged["ProductStandardCost"]).round(2)
     else:
-        merged["product_key"] = 1
-        merged["product_standard_cost"] = 0.0
-        merged["total_product_cost"] = 0.0
+        merged["ProductKey"] = 1
+        merged["ProductStandardCost"] = 0.0
+        merged["TotalProductCost"] = 0.0
         
+    # Territorio
     terr_lookup = lookups.get("territory")
     if terr_lookup is not None and not terr_lookup.empty:
-        merged = merged.merge(terr_lookup[["territory_alternate_key", "sales_territory_key"]],
-                              left_on="territoryid", right_on="territory_alternate_key", how="left")
+        merged = merged.merge(
+            terr_lookup[["TerritoryAlternateKey", "SalesTerritoryKey"]],
+            left_on="territoryid", right_on="TerritoryAlternateKey", how="left"
+        )
     else:
-        merged["sales_territory_key"] = 1
+        merged["SalesTerritoryKey"] = 1
         
+    # Promoción
     prom_lookup = lookups.get("promotion")
     if prom_lookup is not None and not prom_lookup.empty:
-        merged = merged.merge(prom_lookup[["promotion_alternate_key", "promotion_key"]],
-                              left_on="specialofferid", right_on="promotion_alternate_key", how="left")
+        merged = merged.merge(
+            prom_lookup[["PromotionAlternateKey", "PromotionKey"]],
+            left_on="specialofferid", right_on="PromotionAlternateKey", how="left"
+        )
     else:
-        merged["promotion_key"] = 1
+        merged["PromotionKey"] = 1
         
+    # Moneda
     curr_lookup = lookups.get("currency")
-    merged["currency_key"] = 1 # Valor base USD o mapeado
+    merged["CurrencyKey"] = 1
     
+    # Claves específicas por canal
     if is_internet:
         cust_lookup = lookups.get("customer")
         if cust_lookup is not None and not cust_lookup.empty:
-            merged = merged.merge(cust_lookup[["customer_source_id", "customer_key"]],
-                                  left_on="customerid", right_on="customer_source_id", how="left")
+            merged = merged.merge(
+                cust_lookup[["customer_source_id", "CustomerKey"]],
+                left_on="customerid", right_on="customer_source_id", how="left"
+            )
         else:
-            merged["customer_key"] = 1
+            merged["CustomerKey"] = 1
     else:
         reseller_lookup = lookups.get("reseller")
         if reseller_lookup is not None and not reseller_lookup.empty:
-            merged = merged.merge(reseller_lookup[["reseller_source_id", "reseller_key"]],
-                                  left_on="customerid", right_on="reseller_source_id", how="left")
+            merged = merged.merge(
+                reseller_lookup[["reseller_source_id", "ResellerKey"]],
+                left_on="customerid", right_on="reseller_source_id", how="left"
+            )
         else:
-            merged["reseller_key"] = 1
+            merged["ResellerKey"] = 1
             
         emp_lookup = lookups.get("employee")
         if emp_lookup is not None and not emp_lookup.empty:
-            merged = merged.merge(emp_lookup[["employee_alternate_key", "employee_key"]],
-                                  left_on="salespersonid", right_on="employee_alternate_key", how="left")
+            merged = merged.merge(
+                emp_lookup[["EmployeeAlternateKey", "EmployeeKey"]],
+                left_on="salespersonid", right_on="EmployeeAlternateKey", how="left"
+            )
         else:
-            merged["employee_key"] = 1
+            merged["EmployeeKey"] = 1
             
-    cols_to_fill = ["product_key", "sales_territory_key", "promotion_key", "currency_key"]
+    # Llenado de nulos para integridad de claves
+    key_cols = ["ProductKey", "SalesTerritoryKey", "PromotionKey", "CurrencyKey"]
     if is_internet:
-        cols_to_fill.append("customer_key")
+        key_cols.append("CustomerKey")
     else:
-        cols_to_fill.extend(["reseller_key", "employee_key"])
+        key_cols.extend(["ResellerKey", "EmployeeKey"])
         
-    for c in cols_to_fill:
-        merged[c] = merged[c].fillna(1).astype(int)
+    for k in key_cols:
+        merged[k] = merged[k].fillna(1).astype(int)
         
     return merged

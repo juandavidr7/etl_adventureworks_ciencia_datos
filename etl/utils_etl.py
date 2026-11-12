@@ -16,7 +16,7 @@ def load_config(config_path: str = "config.yml") -> dict:
 
 def get_engine(config: dict, section: str) -> Engine:
     db_conf = config[section]
-    engine_type = db_conf.get("engine", "postgresql").lower()
+    engine_type = db_conf.get("engine", "mssql").lower()
     
     if engine_type in ["mssql", "sqlserver"]:
         driver = db_conf.get("driver", "ODBC Driver 18 for SQL Server")
@@ -48,10 +48,10 @@ def get_engine(config: dict, section: str) -> Engine:
             )
             
         params = urllib.parse.quote_plus(conn_str)
-        logger.info(f"Conectando a SQL Server ({database}) en {server}...")
-        return create_engine(f"mssql+pyodbc:///?odbc_connect={params}")
+        logger.info(f"Conectando a SQL Server [{database}] en {server}...")
+        return create_engine(f"mssql+pyodbc:///?odbc_connect={params}", fast_executemany=True)
     else:
-        # Conexión a PostgreSQL
+        # Conexión a PostgreSQL (por si se usa en el futuro)
         driver = db_conf.get("drivername", "postgresql+psycopg2")
         user = db_conf["user"]
         password = db_conf["password"]
@@ -60,13 +60,28 @@ def get_engine(config: dict, section: str) -> Engine:
         dbname = db_conf["dbname"]
         
         url = f"{driver}://{user}:{password}@{host}:{port}/{dbname}"
-        logger.info(f"Conectando a PostgreSQL ({dbname}) en {host}:{port}...")
+        logger.info(f"Conectando a PostgreSQL [{dbname}] en {host}:{port}...")
         return create_engine(url, pool_pre_ping=True)
 
 def init_dwh_schema(dwh_engine: Engine, sql_file_path: str = "sql/01_create_schema.sql"):
-    logger.info("Verificando / Inicializando esquema DWH en PostgreSQL...")
+    logger.info("Verificando existencia de tablas del DWH en SQL Server...")
+    with dwh_engine.connect() as conn:
+        count = conn.execute(text("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'")).scalar()
+        if count >= 15:
+            logger.info(f"Esquema DWH verificado ({count} tablas ya existen en AdventureWorks_DW).")
+            return
+            
     with open(sql_file_path, "r", encoding="utf-8") as f:
-        ddl = f.read()
-    with dwh_engine.begin() as conn:
-        conn.execute(text(ddl))
-    logger.info("Esquema DWH listo.")
+        full_sql = f.read()
+        
+    raw_conn = dwh_engine.raw_connection()
+    try:
+        cursor = raw_conn.cursor()
+        for batch in full_sql.split("GO"):
+            clean_batch = batch.strip()
+            if clean_batch:
+                cursor.execute(clean_batch)
+        raw_conn.commit()
+    finally:
+        raw_conn.close()
+    logger.info("Esquema DWH inicializado.")

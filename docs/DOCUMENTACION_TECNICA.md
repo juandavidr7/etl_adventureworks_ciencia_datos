@@ -2,13 +2,14 @@
 ## Data Marts de Ventas por Internet (Internet Sales) y Ventas por Revendedores (Reseller Sales)
 **Asignatura:** Bases de Datos Avanzadas / Inteligencia de Negocios  
 **Fecha de Entrega:** 18 de Noviembre  
-**Avance:** 50% (Herramienta ETL y Documentación de Dimensiones y Hechos)
+**Avance:** 50% (Herramienta ETL y Documentación de Dimensiones y Hechos)  
+**Motor de Bases de Datos:** Microsoft SQL Server (OLTP: `AdventureWorks2025` $\longrightarrow$ OLAP: `AdventureWorks_DW`)
 
 ---
 
 ## 1. Introducción y Enfoque Metodológico
 
-El presente proyecto implementa una herramienta de Extracción, Transformación y Carga (ETL) programada en Python, diseñada para extraer los datos de la base de datos operacional de **AdventureWorks (OLTP)** y poblar un Data Warehouse dimensional en **PostgreSQL (OLAP)** enfocado en dos procesos centrales de negocio:
+El presente proyecto implementa una herramienta de Extracción, Transformación y Carga (ETL) programada en Python, diseñada para extraer los datos de la base de datos operacional de **AdventureWorks (OLTP)** y poblar un Data Warehouse dimensional en **Microsoft SQL Server (OLAP)** enfocado en dos procesos centrales de negocio:
 1. **Ventas por Internet (*Internet Sales*):** Comercialización minorista B2C directo al consumidor final.
 2. **Ventas por Revendedores (*Reseller Sales*):** Comercialización mayorista B2B a través de distribuidores y tiendas intermediarias.
 
@@ -36,16 +37,16 @@ El diseño sigue rigurosamente el ciclo de vida dimensional de **Ralph Kimball**
   * `ShipDateKey`: Fecha real de despacho/envío.
 * **`DimProduct` (Esquema Copo de Nieve / *Snowflake*)**: Descompuesta en tres niveles jerárquicos normalizados para auditoría de categorías y subcategorías:
   $$\text{DimProduct} \;\longleftarrow\; \text{DimProductSubcategory} \;\longleftarrow\; \text{DimProductCategory}$$
-  Gestiona historial mediante técnicas de dimensiones lentamente cambiantes (**SCD Tipo 2**) con atributos `start_date`, `end_date` y `status`.
+  Gestiona historial mediante técnicas de dimensiones lentamente cambiantes (**SCD Tipo 2**) con atributos `StartDate`, `EndDate` y `Status`.
 * **`DimSalesTerritory`**: Estructura territorial de ventas (Grupo continental, País y Región comercial).
 * **`DimGeography`**: Normaliza la localización física (Ciudad, Departamento/Estado, Código Postal y País), vinculando revendedores y clientes.
-* **`DimPromotion`**: Registra descuentos estacionales, promociones de volumen y ofertas (`discount_pct`, tipo de promoción y vigencia).
+* **`DimPromotion`**: Registra descuentos estacionales, promociones de volumen y ofertas (`DiscountPct`, tipo de promoción y vigencia).
 * **`DimCurrency`**: Catálogo de monedas de transacción internacional.
 
 ### 3.2. Dimensiones Específicas por Canal
-* **`DimCustomer` (Exclusiva de Internet Sales)**: Perfil sociodemográfico del cliente particular (nombre, género, fecha de nacimiento, estado civil, ingresos estimados y nivel educativo) construido a partir de la desnormalización de las tablas de `Person`.
+* **`DimCustomer` (Exclusiva de Internet Sales)**: Perfil sociodemográfico del cliente particular (nombre, género, fecha de nacimiento, estado civil, ingresos estimados y nivel educativo) construido a partir de la desnormalización de las tablas del esquema `Person`.
 * **`DimReseller` (Exclusiva de Reseller Sales)**: Registro de empresas y tiendas distribuidoras mayoristas (tipo de negocio, número de empleados y volumen de ventas anuales).
-* **`DimEmployee` (Exclusiva de Reseller Sales)**: Empleados del departamento de ventas asignados a órdenes comerciales, incorporando jerarquía organizacional autoreferencial.
+* **`DimEmployee` (Exclusiva de Reseller Sales)**: Empleados del departamento de ventas asignados a órdenes comerciales, incorporando jerarquía organizacional.
 * **`DimSalesReason` (Internet Sales)**: Catálogo de justificaciones de compra (precio, recomendación, publicidad, calidad).
 
 ### 3.3. Dimensión Degenerada
@@ -103,7 +104,7 @@ $$\text{FrecuenciaMotivo} = \text{COUNT}(\text{DISTINCT } \text{SalesOrderNumber
 ## 6. Arquitectura del Pipeline ETL en Python
 
 El paquete se organiza en módulos desacoplados:
-* `etl/extract.py`: Consultas parametrizadas sobre el origen operacional.
-* `etl/transform.py`: Limpieza, resolución de claves sustitutas (*Surrogate Keys*) y cálculo de métricas financieras.
-* `etl/load.py`: Cargas por bloques masivos (*bulk inserts*) en PostgreSQL utilizando SQLAlchemy `method='multi'`.
-* `etl/utils_etl.py`: Manejo de conexiones, inicialización de DDL y control transaccional.
+* `etl/extract.py`: Consultas parametrizadas sobre `AdventureWorks2025` (OLTP) en SQL Server.
+* `etl/transform.py`: Limpieza, resolución de claves sustitutas (*Surrogate Keys*) y cálculo de métricas financieras con Pandas.
+* `etl/load.py`: Cargas masivas en `AdventureWorks_DW` (OLAP) utilizando SQLAlchemy con `fast_executemany=True` para máximo rendimiento en SQL Server.
+* `etl/utils_etl.py`: Conexiones ODBC nativas con autenticación integrada de Windows e inicialización de DDL.

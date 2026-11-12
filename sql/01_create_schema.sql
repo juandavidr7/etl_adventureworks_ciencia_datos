@@ -1,225 +1,272 @@
 -- ==============================================================================
 -- DDL Bodega de Datos AdventureWorks (Data Marts Internet Sales & Reseller Sales)
--- Motor: PostgreSQL 16+
+-- Motor: Microsoft SQL Server (T-SQL)
+-- Base de Datos Destino: AdventureWorks_DW
 -- ==============================================================================
 
--- 1. Esquema Geografía y Territorio
-CREATE TABLE IF NOT EXISTS dim_sales_territory (
-    sales_territory_key SERIAL PRIMARY KEY,
-    territory_alternate_key INT,
-    territory_name VARCHAR(50),
-    country_region_code VARCHAR(3),
-    territory_group VARCHAR(50)
-);
+-- 1. Dimensión Territorio de Ventas
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimSalesTerritory')
+BEGIN
+    CREATE TABLE DimSalesTerritory (
+        SalesTerritoryKey INT IDENTITY(1,1) PRIMARY KEY,
+        TerritoryAlternateKey INT NULL,
+        TerritoryName NVARCHAR(50) NULL,
+        CountryRegionCode NVARCHAR(3) NULL,
+        TerritoryGroup NVARCHAR(50) NULL
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_geography (
-    geography_key SERIAL PRIMARY KEY,
-    city VARCHAR(50),
-    state_province_code VARCHAR(5),
-    state_province_name VARCHAR(50),
-    country_region_code VARCHAR(3),
-    country_region_name VARCHAR(50),
-    postal_code VARCHAR(15),
-    sales_territory_key INT REFERENCES dim_sales_territory(sales_territory_key)
-);
+-- 2. Dimensión Geografía
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimGeography')
+BEGIN
+    CREATE TABLE DimGeography (
+        GeographyKey INT IDENTITY(1,1) PRIMARY KEY,
+        City NVARCHAR(50) NULL,
+        StateProvinceCode NVARCHAR(5) NULL,
+        StateProvinceName NVARCHAR(50) NULL,
+        CountryRegionCode NVARCHAR(3) NULL,
+        CountryRegionName NVARCHAR(50) NULL,
+        PostalCode NVARCHAR(15) NULL,
+        SalesTerritoryKey INT NULL FOREIGN KEY REFERENCES DimSalesTerritory(SalesTerritoryKey)
+    );
+END;
 
--- 2. Jerarquía de Producto (Copo de Nieve)
-CREATE TABLE IF NOT EXISTS dim_product_category (
-    product_category_key SERIAL PRIMARY KEY,
-    category_alternate_key INT,
-    category_name VARCHAR(50) NOT NULL
-);
+-- 3. Jerarquía de Producto (Copo de Nieve / Snowflake)
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimProductCategory')
+BEGIN
+    CREATE TABLE DimProductCategory (
+        ProductCategoryKey INT IDENTITY(1,1) PRIMARY KEY,
+        CategoryAlternateKey INT NULL,
+        CategoryName NVARCHAR(50) NOT NULL
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_product_subcategory (
-    product_subcategory_key SERIAL PRIMARY KEY,
-    subcategory_alternate_key INT,
-    subcategory_name VARCHAR(50) NOT NULL,
-    product_category_key INT REFERENCES dim_product_category(product_category_key)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimProductSubcategory')
+BEGIN
+    CREATE TABLE DimProductSubcategory (
+        ProductSubcategoryKey INT IDENTITY(1,1) PRIMARY KEY,
+        SubcategoryAlternateKey INT NULL,
+        SubcategoryName NVARCHAR(50) NOT NULL,
+        ProductCategoryKey INT NULL FOREIGN KEY REFERENCES DimProductCategory(ProductCategoryKey)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_product (
-    product_key SERIAL PRIMARY KEY,
-    product_alternate_key VARCHAR(25),
-    product_name VARCHAR(100) NOT NULL,
-    standard_cost NUMERIC(15, 2),
-    color VARCHAR(15),
-    safety_stock_level INT,
-    reorder_point INT,
-    list_price NUMERIC(15, 2),
-    size VARCHAR(50),
-    product_line VARCHAR(10),
-    class VARCHAR(10),
-    style VARCHAR(10),
-    model_name VARCHAR(50),
-    start_date DATE,
-    end_date DATE,
-    status VARCHAR(15),
-    product_subcategory_key INT REFERENCES dim_product_subcategory(product_subcategory_key)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimProduct')
+BEGIN
+    CREATE TABLE DimProduct (
+        ProductKey INT IDENTITY(1,1) PRIMARY KEY,
+        ProductAlternateKey NVARCHAR(25) NULL,
+        ProductName NVARCHAR(100) NOT NULL,
+        StandardCost DECIMAL(15, 2) NULL,
+        Color NVARCHAR(15) NULL,
+        SafetyStockLevel SMALLINT NULL,
+        ReorderPoint SMALLINT NULL,
+        ListPrice DECIMAL(15, 2) NULL,
+        Size NVARCHAR(50) NULL,
+        ProductLine NVARCHAR(10) NULL,
+        Class NVARCHAR(10) NULL,
+        Style NVARCHAR(10) NULL,
+        ModelName NVARCHAR(50) NULL,
+        StartDate DATE NULL,
+        EndDate DATE NULL,
+        Status NVARCHAR(15) NULL,
+        ProductSubcategoryKey INT NULL FOREIGN KEY REFERENCES DimProductSubcategory(ProductSubcategoryKey)
+    );
+END;
 
--- 3. Dimensión Fecha
-CREATE TABLE IF NOT EXISTS dim_date (
-    date_key INT PRIMARY KEY, -- Formato YYYYMMDD
-    full_date DATE NOT NULL,
-    day_number_of_week INT,
-    day_name_of_week VARCHAR(15),
-    day_number_of_month INT,
-    day_number_of_year INT,
-    week_number_of_year INT,
-    month_name VARCHAR(15),
-    month_number_of_year INT,
-    calendar_quarter INT,
-    calendar_year INT,
-    calendar_semester INT,
-    is_weekend BOOLEAN
-);
+-- 4. Dimensión Fecha Calendario
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimDate')
+BEGIN
+    CREATE TABLE DimDate (
+        DateKey INT PRIMARY KEY, -- Formato entero YYYYMMDD
+        FullDate DATE NOT NULL,
+        DayNumberOfWeek TINYINT NOT NULL,
+        DayNameOfWeek NVARCHAR(15) NOT NULL,
+        DayNumberOfMonth TINYINT NOT NULL,
+        DayNumberOfYear SMALLINT NOT NULL,
+        WeekNumberOfYear TINYINT NOT NULL,
+        MonthName NVARCHAR(15) NOT NULL,
+        MonthNumberOfYear TINYINT NOT NULL,
+        CalendarQuarter TINYINT NOT NULL,
+        CalendarYear SMALLINT NOT NULL,
+        CalendarSemester TINYINT NOT NULL,
+        IsWeekend BIT NOT NULL
+    );
+END;
 
--- 4. Dimensiones Compartidas Auxiliares
-CREATE TABLE IF NOT EXISTS dim_promotion (
-    promotion_key SERIAL PRIMARY KEY,
-    promotion_alternate_key INT,
-    discount_pct NUMERIC(5, 4),
-    english_promotion_name VARCHAR(255),
-    english_promotion_type VARCHAR(50),
-    english_promotion_category VARCHAR(50),
-    start_date DATE,
-    end_date DATE,
-    min_qty INT,
-    max_qty INT
-);
+-- 5. Dimensiones Compartidas Auxiliares
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimPromotion')
+BEGIN
+    CREATE TABLE DimPromotion (
+        PromotionKey INT IDENTITY(1,1) PRIMARY KEY,
+        PromotionAlternateKey INT NULL,
+        DiscountPct DECIMAL(5, 4) NULL,
+        EnglishPromotionName NVARCHAR(255) NULL,
+        EnglishPromotionType NVARCHAR(50) NULL,
+        EnglishPromotionCategory NVARCHAR(50) NULL,
+        StartDate DATE NULL,
+        EndDate DATE NULL,
+        MinQty INT NULL,
+        MaxQty INT NULL
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_currency (
-    currency_key SERIAL PRIMARY KEY,
-    currency_alternate_key CHAR(3) NOT NULL,
-    currency_name VARCHAR(50) NOT NULL
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimCurrency')
+BEGIN
+    CREATE TABLE DimCurrency (
+        CurrencyKey INT IDENTITY(1,1) PRIMARY KEY,
+        CurrencyAlternateKey NCHAR(3) NOT NULL,
+        CurrencyName NVARCHAR(50) NOT NULL
+    );
+END;
 
--- 5. Dimensiones Específicas por Canal
-CREATE TABLE IF NOT EXISTS dim_customer (
-    customer_key SERIAL PRIMARY KEY,
-    customer_alternate_key VARCHAR(15),
-    title VARCHAR(10),
-    first_name VARCHAR(50),
-    middle_name VARCHAR(50),
-    last_name VARCHAR(50),
-    birth_date DATE,
-    marital_status CHAR(1),
-    gender CHAR(1),
-    email_address VARCHAR(100),
-    yearly_income NUMERIC(15, 2),
-    total_children INT,
-    education VARCHAR(50),
-    occupation VARCHAR(50),
-    phone VARCHAR(25),
-    date_first_purchase DATE,
-    address_line1 VARCHAR(120),
-    address_line2 VARCHAR(120),
-    geography_key INT REFERENCES dim_geography(geography_key)
-);
+-- 6. Dimensiones Específicas por Canal
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimCustomer')
+BEGIN
+    CREATE TABLE DimCustomer (
+        CustomerKey INT IDENTITY(1,1) PRIMARY KEY,
+        CustomerAlternateKey NVARCHAR(15) NULL,
+        Title NVARCHAR(10) NULL,
+        FirstName NVARCHAR(50) NULL,
+        MiddleName NVARCHAR(50) NULL,
+        LastName NVARCHAR(50) NULL,
+        BirthDate DATE NULL,
+        MaritalStatus NCHAR(1) NULL,
+        Gender NCHAR(1) NULL,
+        EmailAddress NVARCHAR(100) NULL,
+        YearlyIncome DECIMAL(15, 2) NULL,
+        TotalChildren TINYINT NULL,
+        Education NVARCHAR(50) NULL,
+        Occupation NVARCHAR(50) NULL,
+        Phone NVARCHAR(25) NULL,
+        DateFirstPurchase DATE NULL,
+        AddressLine1 NVARCHAR(120) NULL,
+        AddressLine2 NVARCHAR(120) NULL,
+        GeographyKey INT NULL FOREIGN KEY REFERENCES DimGeography(GeographyKey)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_reseller (
-    reseller_key SERIAL PRIMARY KEY,
-    reseller_alternate_key VARCHAR(15),
-    reseller_name VARCHAR(100) NOT NULL,
-    business_type VARCHAR(30),
-    number_employees INT,
-    order_frequency CHAR(1),
-    annual_sales NUMERIC(15, 2),
-    annual_revenue NUMERIC(15, 2),
-    year_opened INT,
-    phone VARCHAR(25),
-    address_line1 VARCHAR(120),
-    address_line2 VARCHAR(120),
-    geography_key INT REFERENCES dim_geography(geography_key)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimReseller')
+BEGIN
+    CREATE TABLE DimReseller (
+        ResellerKey INT IDENTITY(1,1) PRIMARY KEY,
+        ResellerAlternateKey NVARCHAR(15) NULL,
+        ResellerName NVARCHAR(100) NOT NULL,
+        BusinessType NVARCHAR(30) NULL,
+        NumberEmployees INT NULL,
+        OrderFrequency NCHAR(1) NULL,
+        AnnualSales DECIMAL(15, 2) NULL,
+        AnnualRevenue DECIMAL(15, 2) NULL,
+        YearOpened INT NULL,
+        Phone NVARCHAR(25) NULL,
+        AddressLine1 NVARCHAR(120) NULL,
+        AddressLine2 NVARCHAR(120) NULL,
+        GeographyKey INT NULL FOREIGN KEY REFERENCES DimGeography(GeographyKey)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_employee (
-    employee_key SERIAL PRIMARY KEY,
-    employee_alternate_key INT,
-    parent_employee_key INT,
-    first_name VARCHAR(50) NOT NULL,
-    last_name VARCHAR(50) NOT NULL,
-    title VARCHAR(50),
-    hire_date DATE,
-    birth_date DATE,
-    email_address VARCHAR(100),
-    phone VARCHAR(25),
-    department_name VARCHAR(50),
-    sales_territory_key INT REFERENCES dim_sales_territory(sales_territory_key)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimEmployee')
+BEGIN
+    CREATE TABLE DimEmployee (
+        EmployeeKey INT IDENTITY(1,1) PRIMARY KEY,
+        EmployeeAlternateKey INT NULL,
+        ParentEmployeeKey INT NULL,
+        FirstName NVARCHAR(50) NOT NULL,
+        LastName NVARCHAR(50) NOT NULL,
+        Title NVARCHAR(50) NULL,
+        HireDate DATE NULL,
+        BirthDate DATE NULL,
+        EmailAddress NVARCHAR(100) NULL,
+        Phone NVARCHAR(25) NULL,
+        DepartmentName NVARCHAR(50) NULL,
+        SalesTerritoryKey INT NULL FOREIGN KEY REFERENCES DimSalesTerritory(SalesTerritoryKey)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS dim_sales_reason (
-    sales_reason_key SERIAL PRIMARY KEY,
-    sales_reason_alternate_key INT,
-    sales_reason_name VARCHAR(50),
-    sales_reason_reason_type VARCHAR(50)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DimSalesReason')
+BEGIN
+    CREATE TABLE DimSalesReason (
+        SalesReasonKey INT IDENTITY(1,1) PRIMARY KEY,
+        SalesReasonAlternateKey INT NULL,
+        SalesReasonName NVARCHAR(50) NULL,
+        SalesReasonReasonType NVARCHAR(50) NULL
+    );
+END;
 
--- 6. Tablas de Hechos (Fact Tables)
-CREATE TABLE IF NOT EXISTS fact_internet_sales (
-    product_key INT NOT NULL REFERENCES dim_product(product_key),
-    order_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    due_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    ship_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    customer_key INT NOT NULL REFERENCES dim_customer(customer_key),
-    promotion_key INT NOT NULL REFERENCES dim_promotion(promotion_key),
-    currency_key INT NOT NULL REFERENCES dim_currency(currency_key),
-    sales_territory_key INT NOT NULL REFERENCES dim_sales_territory(sales_territory_key),
-    sales_order_number VARCHAR(25) NOT NULL,
-    sales_order_line_number SMALLINT NOT NULL,
-    revision_number SMALLINT,
-    order_quantity SMALLINT NOT NULL,
-    unit_price NUMERIC(15, 2) NOT NULL,
-    extended_amount NUMERIC(15, 2) NOT NULL,
-    unit_price_discount_pct NUMERIC(5, 4) NOT NULL,
-    discount_amount NUMERIC(15, 2) NOT NULL,
-    product_standard_cost NUMERIC(15, 2) NOT NULL,
-    total_product_cost NUMERIC(15, 2) NOT NULL,
-    sales_amount NUMERIC(15, 2) NOT NULL,
-    tax_amt NUMERIC(15, 2) NOT NULL,
-    freight NUMERIC(15, 2) NOT NULL,
-    carrier_tracking_number VARCHAR(25),
-    customer_po_number VARCHAR(25),
-    order_date TIMESTAMP,
-    due_date TIMESTAMP,
-    ship_date TIMESTAMP,
-    PRIMARY KEY (sales_order_number, sales_order_line_number)
-);
+-- 7. Tablas de Hechos (Fact Tables)
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'FactInternetSales')
+BEGIN
+    CREATE TABLE FactInternetSales (
+        ProductKey INT NOT NULL FOREIGN KEY REFERENCES DimProduct(ProductKey),
+        OrderDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        DueDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        ShipDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        CustomerKey INT NOT NULL FOREIGN KEY REFERENCES DimCustomer(CustomerKey),
+        PromotionKey INT NOT NULL FOREIGN KEY REFERENCES DimPromotion(PromotionKey),
+        CurrencyKey INT NOT NULL FOREIGN KEY REFERENCES DimCurrency(CurrencyKey),
+        SalesTerritoryKey INT NOT NULL FOREIGN KEY REFERENCES DimSalesTerritory(SalesTerritoryKey),
+        SalesOrderNumber NVARCHAR(25) NOT NULL,
+        SalesOrderLineNumber INT NOT NULL,
+        RevisionNumber TINYINT NULL,
+        OrderQuantity SMALLINT NOT NULL,
+        UnitPrice DECIMAL(15, 2) NOT NULL,
+        ExtendedAmount DECIMAL(15, 2) NOT NULL,
+        UnitPriceDiscountPct DECIMAL(5, 4) NOT NULL,
+        DiscountAmount DECIMAL(15, 2) NOT NULL,
+        ProductStandardCost DECIMAL(15, 2) NOT NULL,
+        TotalProductCost DECIMAL(15, 2) NOT NULL,
+        SalesAmount DECIMAL(15, 2) NOT NULL,
+        TaxAmt DECIMAL(15, 2) NOT NULL,
+        Freight DECIMAL(15, 2) NOT NULL,
+        CarrierTrackingNumber NVARCHAR(25) NULL,
+        CustomerPONumber NVARCHAR(25) NULL,
+        OrderDate DATETIME NULL,
+        DueDate DATETIME NULL,
+        ShipDate DATETIME NULL,
+        CONSTRAINT PK_FactInternetSales PRIMARY KEY (SalesOrderNumber, SalesOrderLineNumber)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS fact_reseller_sales (
-    product_key INT NOT NULL REFERENCES dim_product(product_key),
-    order_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    due_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    ship_date_key INT NOT NULL REFERENCES dim_date(date_key),
-    reseller_key INT NOT NULL REFERENCES dim_reseller(reseller_key),
-    employee_key INT NOT NULL REFERENCES dim_employee(employee_key),
-    promotion_key INT NOT NULL REFERENCES dim_promotion(promotion_key),
-    currency_key INT NOT NULL REFERENCES dim_currency(currency_key),
-    sales_territory_key INT NOT NULL REFERENCES dim_sales_territory(sales_territory_key),
-    sales_order_number VARCHAR(25) NOT NULL,
-    sales_order_line_number SMALLINT NOT NULL,
-    revision_number SMALLINT,
-    order_quantity SMALLINT NOT NULL,
-    unit_price NUMERIC(15, 2) NOT NULL,
-    extended_amount NUMERIC(15, 2) NOT NULL,
-    unit_price_discount_pct NUMERIC(5, 4) NOT NULL,
-    discount_amount NUMERIC(15, 2) NOT NULL,
-    product_standard_cost NUMERIC(15, 2) NOT NULL,
-    total_product_cost NUMERIC(15, 2) NOT NULL,
-    sales_amount NUMERIC(15, 2) NOT NULL,
-    tax_amt NUMERIC(15, 2) NOT NULL,
-    freight NUMERIC(15, 2) NOT NULL,
-    carrier_tracking_number VARCHAR(25),
-    customer_po_number VARCHAR(25),
-    order_date TIMESTAMP,
-    due_date TIMESTAMP,
-    ship_date TIMESTAMP,
-    PRIMARY KEY (sales_order_number, sales_order_line_number)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'FactResellerSales')
+BEGIN
+    CREATE TABLE FactResellerSales (
+        ProductKey INT NOT NULL FOREIGN KEY REFERENCES DimProduct(ProductKey),
+        OrderDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        DueDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        ShipDateKey INT NOT NULL FOREIGN KEY REFERENCES DimDate(DateKey),
+        ResellerKey INT NOT NULL FOREIGN KEY REFERENCES DimReseller(ResellerKey),
+        EmployeeKey INT NOT NULL FOREIGN KEY REFERENCES DimEmployee(EmployeeKey),
+        PromotionKey INT NOT NULL FOREIGN KEY REFERENCES DimPromotion(PromotionKey),
+        CurrencyKey INT NOT NULL FOREIGN KEY REFERENCES DimCurrency(CurrencyKey),
+        SalesTerritoryKey INT NOT NULL FOREIGN KEY REFERENCES DimSalesTerritory(SalesTerritoryKey),
+        SalesOrderNumber NVARCHAR(25) NOT NULL,
+        SalesOrderLineNumber SMALLINT NOT NULL,
+        RevisionNumber TINYINT NULL,
+        OrderQuantity SMALLINT NOT NULL,
+        UnitPrice DECIMAL(15, 2) NOT NULL,
+        ExtendedAmount DECIMAL(15, 2) NOT NULL,
+        UnitPriceDiscountPct DECIMAL(5, 4) NOT NULL,
+        DiscountAmount DECIMAL(15, 2) NOT NULL,
+        ProductStandardCost DECIMAL(15, 2) NOT NULL,
+        TotalProductCost DECIMAL(15, 2) NOT NULL,
+        SalesAmount DECIMAL(15, 2) NOT NULL,
+        TaxAmt DECIMAL(15, 2) NOT NULL,
+        Freight DECIMAL(15, 2) NOT NULL,
+        CarrierTrackingNumber NVARCHAR(25) NULL,
+        CustomerPONumber NVARCHAR(25) NULL,
+        OrderDate DATETIME NULL,
+        DueDate DATETIME NULL,
+        ShipDate DATETIME NULL,
+        CONSTRAINT PK_FactResellerSales PRIMARY KEY (SalesOrderNumber, SalesOrderLineNumber)
+    );
+END;
 
-CREATE TABLE IF NOT EXISTS fact_internet_sales_reason (
-    sales_order_number VARCHAR(25) NOT NULL,
-    sales_order_line_number SMALLINT NOT NULL,
-    sales_reason_key INT NOT NULL REFERENCES dim_sales_reason(sales_reason_key),
-    PRIMARY KEY (sales_order_number, sales_order_line_number, sales_reason_key)
-);
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'FactInternetSalesReason')
+BEGIN
+    CREATE TABLE FactInternetSalesReason (
+        SalesOrderNumber NVARCHAR(25) NOT NULL,
+        SalesOrderLineNumber SMALLINT NOT NULL,
+        SalesReasonKey INT NOT NULL FOREIGN KEY REFERENCES DimSalesReason(SalesReasonKey),
+        CONSTRAINT PK_FactInternetSalesReason PRIMARY KEY (SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)
+    );
+END;
