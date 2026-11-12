@@ -4,141 +4,140 @@ import logging
 
 logger = logging.getLogger("ETL_AW")
 
+def _normalize_cols(df: pd.DataFrame) -> pd.DataFrame:
+    df.columns = [str(c).lower() for c in df.columns]
+    return df
+
 def extract_sales_territories(oltp_conn: Engine) -> pd.DataFrame:
     query = """
-        SELECT territoryid, name AS territory_name, countryregioncode, "group" AS territory_group
-        FROM sales.salesterritory;
+        SELECT TerritoryID, Name AS territory_name, CountryRegionCode, [Group] AS territory_group
+        FROM Sales.SalesTerritory;
     """
-    logger.info("Extrayendo territorios de ventas...")
-    return pd.read_sql_query(query, oltp_conn)
+    logger.info("Extrayendo territorios de ventas desde SQL Server...")
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_geography(oltp_conn: Engine) -> pd.DataFrame:
     query = """
         SELECT 
-            a.addressid,
-            a.city,
-            sp.stateprovincecode,
-            sp.name AS state_province_name,
-            cr.countryregioncode,
-            cr.name AS country_region_name,
-            a.postalcode,
-            sp.territoryid
-        FROM person.address a
-        JOIN person.stateprovince sp ON a.stateprovinceid = sp.stateprovinceid
-        JOIN person.countryregion cr ON sp.countryregioncode = cr.countryregioncode;
+            a.AddressID,
+            a.City,
+            sp.StateProvinceCode,
+            sp.Name AS state_province_name,
+            cr.CountryRegionCode,
+            cr.Name AS country_region_name,
+            a.PostalCode,
+            sp.TerritoryID
+        FROM Person.Address a
+        JOIN Person.StateProvince sp ON a.StateProvinceID = sp.StateProvinceID
+        JOIN Person.CountryRegion cr ON sp.CountryRegionCode = cr.CountryRegionCode;
     """
-    logger.info("Extrayendo geografía normalizada...")
-    return pd.read_sql_query(query, oltp_conn)
+    logger.info("Extrayendo geografía normalizada desde SQL Server...")
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_product_hierarchy(oltp_conn: Engine) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    logger.info("Extrayendo catálogo y jerarquía de productos...")
-    df_cat = pd.read_sql_query("SELECT productcategoryid, name FROM production.productcategory;", oltp_conn)
-    df_subcat = pd.read_sql_query("SELECT productsubcategoryid, productcategoryid, name FROM production.productsubcategory;", oltp_conn)
-    df_prod = pd.read_sql_query("""
+    logger.info("Extrayendo catálogo y jerarquía de productos desde SQL Server...")
+    df_cat = _normalize_cols(pd.read_sql_query("SELECT ProductCategoryID, Name FROM Production.ProductCategory;", oltp_conn))
+    df_subcat = _normalize_cols(pd.read_sql_query("SELECT ProductSubcategoryID, ProductCategoryID, Name FROM Production.ProductSubcategory;", oltp_conn))
+    df_prod = _normalize_cols(pd.read_sql_query("""
         SELECT 
-            p.productid, p.productnumber, p.name AS product_name, p.standardcost,
-            p.color, p.safetystocklevel, p.reorderpoint, p.listprice, p.size,
-            p.productline, p.class, p.style, p.productsubcategoryid,
-            pm.name AS model_name
-        FROM production.product p
-        LEFT JOIN production.productmodel pm ON p.productmodelid = pm.productmodelid;
-    """, oltp_conn)
+            p.ProductID, p.ProductNumber, p.Name AS product_name, p.StandardCost,
+            p.Color, p.SafetyStockLevel, p.ReorderPoint, p.ListPrice, p.Size,
+            p.ProductLine, p.Class, p.Style, p.ProductSubcategoryID,
+            pm.Name AS model_name
+        FROM Production.Product p
+        LEFT JOIN Production.ProductModel pm ON p.ProductModelID = pm.ProductModelID;
+    """, oltp_conn))
     return df_cat, df_subcat, df_prod
 
 def extract_promotions(oltp_conn: Engine) -> pd.DataFrame:
-    logger.info("Extrayendo promociones y ofertas especiales...")
+    logger.info("Extrayendo promociones y ofertas especiales desde SQL Server...")
     query = """
-        SELECT specialofferid, description, discountpct, type, category, startdate, enddate, minqty, maxqty
-        FROM sales.specialoffer;
+        SELECT SpecialOfferID, Description, DiscountPct, Type, Category, StartDate, EndDate, MinQty, MaxQty
+        FROM Sales.SpecialOffer;
     """
-    return pd.read_sql_query(query, oltp_conn)
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_currencies(oltp_conn: Engine) -> pd.DataFrame:
-    logger.info("Extrayendo catálogo de monedas...")
-    return pd.read_sql_query("SELECT currencycode, name FROM sales.currency;", oltp_conn)
+    logger.info("Extrayendo catálogo de monedas desde SQL Server...")
+    return _normalize_cols(pd.read_sql_query("SELECT CurrencyCode, Name FROM Sales.Currency;", oltp_conn))
 
 def extract_customers(oltp_conn: Engine) -> pd.DataFrame:
-    logger.info("Extrayendo clientes individuales (Internet Sales)...")
+    logger.info("Extrayendo clientes individuales (Internet Sales) desde SQL Server...")
     query = """
         SELECT 
-            c.customerid, c.accountnumber, c.territoryid,
-            p.title, p.firstname, p.middlename, p.lastname,
-            ea.emailaddress, pp.phonenumber,
-            bea.addressid
-        FROM sales.customer c
-        JOIN person.person p ON c.personid = p.businessentityid
-        LEFT JOIN person.emailaddress ea ON p.businessentityid = ea.businessentityid
-        LEFT JOIN person.personphone pp ON p.businessentityid = pp.businessentityid
-        LEFT JOIN person.businessentityaddress bea ON p.businessentityid = bea.businessentityid
-        WHERE c.personid IS NOT NULL;
+            c.CustomerID, c.AccountNumber, c.TerritoryID,
+            p.Title, p.FirstName, p.MiddleName, p.LastName,
+            ea.EmailAddress, pp.PhoneNumber,
+            bea.AddressID
+        FROM Sales.Customer c
+        JOIN Person.Person p ON c.PersonID = p.BusinessEntityID
+        LEFT JOIN Person.EmailAddress ea ON p.BusinessEntityID = ea.BusinessEntityID
+        LEFT JOIN Person.PersonPhone pp ON p.BusinessEntityID = pp.BusinessEntityID
+        LEFT JOIN Person.BusinessEntityAddress bea ON p.BusinessEntityID = bea.BusinessEntityID
+        WHERE c.PersonID IS NOT NULL;
     """
-    return pd.read_sql_query(query, oltp_conn)
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_resellers(oltp_conn: Engine) -> pd.DataFrame:
-    logger.info("Extrayendo revendedores y tiendas mayoristas (Reseller Sales)...")
+    logger.info("Extrayendo revendedores y tiendas mayoristas (Reseller Sales) desde SQL Server...")
     query = """
         SELECT 
-            s.businessentityid AS storeid,
-            s.name AS store_name,
-            c.customerid,
-            c.accountnumber,
-            c.territoryid,
-            bea.addressid
-        FROM sales.store s
-        JOIN sales.customer c ON s.businessentityid = c.storeid
-        LEFT JOIN person.businessentityaddress bea ON s.businessentityid = bea.businessentityid;
+            s.BusinessEntityID AS storeid,
+            s.Name AS store_name,
+            c.CustomerID,
+            c.AccountNumber,
+            c.TerritoryID,
+            bea.AddressID
+        FROM Sales.Store s
+        JOIN Sales.Customer c ON s.BusinessEntityID = c.StoreID
+        LEFT JOIN Person.BusinessEntityAddress bea ON s.BusinessEntityID = bea.BusinessEntityID;
     """
-    return pd.read_sql_query(query, oltp_conn)
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_employees(oltp_conn: Engine) -> pd.DataFrame:
-    logger.info("Extrayendo empleados comerciales...")
+    logger.info("Extrayendo empleados comerciales desde SQL Server...")
     query = """
         SELECT 
-            e.businessentityid AS employeeid,
-            p.firstname, p.lastname,
-            e.jobtitle, e.hiredate, e.birthdate,
-            sp.territoryid,
-            d.name AS department_name
-        FROM humanresources.employee e
-        JOIN person.person p ON e.businessentityid = p.businessentityid
-        LEFT JOIN sales.salesperson sp ON e.businessentityid = sp.businessentityid
-        LEFT JOIN humanresources.employeedepartmenthistory edh ON e.businessentityid = edh.businessentityid AND edh.enddate IS NULL
-        LEFT JOIN humanresources.department d ON edh.departmentid = d.departmentid;
+            e.BusinessEntityID AS employeeid,
+            p.FirstName, p.LastName,
+            e.JobTitle, e.HireDate, e.BirthDate,
+            sp.TerritoryID,
+            d.Name AS department_name
+        FROM HumanResources.Employee e
+        JOIN Person.Person p ON e.BusinessEntityID = p.BusinessEntityID
+        LEFT JOIN Sales.SalesPerson sp ON e.BusinessEntityID = sp.BusinessEntityID
+        LEFT JOIN HumanResources.EmployeeDepartmentHistory edh ON e.BusinessEntityID = edh.BusinessEntityID AND edh.EndDate IS NULL
+        LEFT JOIN HumanResources.Department d ON edh.DepartmentID = d.DepartmentID;
     """
-    return pd.read_sql_query(query, oltp_conn)
+    return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
 def extract_sales_orders(oltp_conn: Engine, online_flag: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Extrae encabezados y líneas de venta discriminadas por canal:
-    online_flag = 1 -> Internet Sales
-    online_flag = 0 -> Reseller Sales
-    """
     canal = "Internet" if online_flag == 1 else "Reseller"
-    logger.info(f"Extrayendo órdenes de venta canal {canal} (OnlineOrderFlag = {online_flag})...")
+    logger.info(f"Extrayendo órdenes de venta canal {canal} (OnlineOrderFlag = {online_flag}) desde SQL Server...")
     
     header_query = f"""
         SELECT 
-            salesorderid, salesordernumber, revisionnumber, orderdate, duedate, shipdate,
-            status, onlineorderflag, customerid, salespersonid, territoryid,
-            currencyrateid, subtotal, taxamt, freight, totaldue
-        FROM sales.salesorderheader
-        WHERE onlineorderflag = {online_flag};
+            SalesOrderID, SalesOrderNumber, RevisionNumber, OrderDate, DueDate, ShipDate,
+            Status, OnlineOrderFlag, CustomerID, SalesPersonID, TerritoryID,
+            CurrencyRateID, SubTotal, TaxAmt, Freight, TotalDue
+        FROM Sales.SalesOrderHeader
+        WHERE OnlineOrderFlag = {online_flag};
     """
-    df_headers = pd.read_sql_query(header_query, oltp_conn)
+    df_headers = _normalize_cols(pd.read_sql_query(header_query, oltp_conn))
     
     detail_query = f"""
         SELECT 
-            sod.salesorderdetailid, sod.salesorderid, sod.orderqty, sod.productid,
-            sod.specialofferid, sod.unitprice, sod.unitpricediscount, sod.linetotal
-        FROM sales.salesorderdetail sod
-        JOIN sales.salesorderheader soh ON sod.salesorderid = soh.salesorderid
-        WHERE soh.onlineorderflag = {online_flag};
+            sod.SalesOrderDetailID, sod.SalesOrderID, sod.OrderQty, sod.ProductID,
+            sod.SpecialOfferID, sod.UnitPrice, sod.UnitPriceDiscount, sod.LineTotal
+        FROM Sales.SalesOrderDetail sod
+        JOIN Sales.SalesOrderHeader soh ON sod.SalesOrderID = soh.SalesOrderID
+        WHERE soh.OnlineOrderFlag = {online_flag};
     """
-    df_details = pd.read_sql_query(detail_query, oltp_conn)
+    df_details = _normalize_cols(pd.read_sql_query(detail_query, oltp_conn))
     return df_headers, df_details
 
 def extract_sales_reasons(oltp_conn: Engine) -> tuple[pd.DataFrame, pd.DataFrame]:
-    logger.info("Extrayendo motivos de venta...")
-    reasons = pd.read_sql_query("SELECT salesreasonid, name, reasontype FROM sales.salesreason;", oltp_conn)
-    header_reasons = pd.read_sql_query("SELECT salesorderid, salesreasonid FROM sales.salesorderheadersalesreason;", oltp_conn)
+    logger.info("Extrayendo motivos de venta desde SQL Server...")
+    reasons = _normalize_cols(pd.read_sql_query("SELECT SalesReasonID, Name, ReasonType FROM Sales.SalesReason;", oltp_conn))
+    header_reasons = _normalize_cols(pd.read_sql_query("SELECT SalesOrderID, SalesReasonID FROM Sales.SalesOrderHeaderSalesReason;", oltp_conn))
     return reasons, header_reasons

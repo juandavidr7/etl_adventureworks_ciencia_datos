@@ -1,25 +1,28 @@
-# Configuración de conexiones para la herramienta ETL AdventureWorks
-# Origen: Base de datos operacional OLTP (PostgreSQL o SQL Server)
-OLTP_SOURCE:
-  engine: postgresql # o mssql
-  drivername: postgresql+psycopg2
-  host: localhost
-  port: 5432
-  user: postgres
-  password: postgres_password
-  dbname: adventureworks_oltp
+# ==============================================================================
+# Plantilla de Configuración del Pipeline ETL AdventureWorks
+# ==============================================================================
 
-# Destino: Bodega de datos analítica OLAP (Data Marts en PostgreSQL)
+# Origen: Base de datos operacional OLTP (Microsoft SQL Server)
+OLTP_SOURCE:
+  engine: mssql
+  driver: "ODBC Driver 18 for SQL Server"
+  host: localhost
+  port: 1433
+  dbname: AdventureWorks2025
+  trusted_connection: true # true si usas autenticación integrada de Windows
+  user: "sa" # necesario si trusted_connection es false
+  password: "tu_password"
+
+# Destino: Bodega de datos analítica OLAP (PostgreSQL - Data Marts)
 DWH_TARGET:
   engine: postgresql
   drivername: postgresql+psycopg2
   host: localhost
-  port: 5432
+  port: 5433
   user: postgres
-  password: postgres_password
+  password: "tu_password"
   dbname: adventureworks_dw
 
-# Opciones de ejecución del pipeline ETL
 SETTINGS:
   LOAD_DIMENSIONS: true
   LOAD_FACTS: true
