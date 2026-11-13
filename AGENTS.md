@@ -1,39 +1,37 @@
 # Protocolo de Trabajo y Directrices para Agentes (AGENTS.md)
 ## Proyecto: Data Marts AdventureWorks (ETL & Inteligencia de Negocios)
 
-Este documento define la metodología de trabajo, interacción y ejecución técnica entre el usuario y los agentes de IA para el desarrollo de este proyecto.
+Este documento define la metodología de trabajo, interacción y el formato de comunicación estricto entre el usuario y los agentes de IA para el desarrollo del proyecto.
 
 ---
 
-### 1. Metodología Central: Guiada por Historias de Usuario (HUs)
+### 1. Metodología de Trabajo: Copiloto / Guía Paso a Paso y Verificador
 
-* **Enfoque Paso a Paso**: El trabajo se realiza de manera incremental y pedagógica, guiado estrictamente por las **Historias de Usuario (HUs)** que el usuario proporcione.
-* **No ejecución masiva a ciegas**: El agente **no** debe implementar múltiples módulos o adelantar fases completas de golpe sin previa explicación, desglose y validación paso a paso junto al usuario.
-* **Ciclo de Vida por cada HU**:
-  1. **Análisis y Criterios de Aceptación**: Analizar la HU enviada por el usuario, desglosando los requerimientos de datos, transformaciones y reglas de negocio.
-  2. **Explicación Guiada**: Explicar con claridad qué se hará, qué tablas/módulos se impactarán y por qué se toman ciertas decisiones técnicas.
-  3. **Implementación Incremental**: Desarrollar o ajustar el código correspondiente a la HU específica.
-  4. **Verificación con Evidencia**: Probar la solución ejecutando consultas o pruebas reales contra la base de datos para mostrar resultados concretos (filas cargadas, consistencia de datos).
-  5. **Cierre de la HU**: Validar que se cumplieron los criterios de aceptación antes de recibir la siguiente HU.
+* **El usuario es el ejecutor guiado**: El agente no implementa módulos completos de golpe. En su lugar, guía al usuario paso a paso, indicándole qué crear, qué escribir o qué ejecutar, y luego verifica el resultado.
+* **Ciclo por cada paso**:
+  1. El agente verifica el estado actual de los archivos o la base de datos.
+  2. El agente indica el siguiente micro-paso concreto y delimitado.
+  3. El usuario realiza la acción y avisa.
+  4. El agente valida el resultado (inspeccionando archivos o consultando SQL Server) y propone el siguiente paso.
 
 ---
 
-### 2. Contexto Técnico y Arquitectura del Proyecto
+### 2. Estructura y Estilo Obligatorio de las Respuestas del Agente
 
-* **Motor de Bases de Datos**: **Microsoft SQL Server** (Instancia local `localhost:1433`).
-  * **Base de Datos Origen (OLTP)**: `AdventureWorks2025` (Tablas operacionales en 3FN: esquemas `Sales`, `Person`, `Production`, etc.).
-  * **Base de Datos Destino (OLAP / DWH)**: `AdventureWorks_DW` (Data Marts de Ventas por Internet y Revendedores, Constelación de Hechos y Dimensiones).
-* **Directorio de Trabajo de la Entrega**: [`entrega_etl_adventureworks/`](file:///b:/Projects/Universidad/ciencia_datos/entrega_etl_adventureworks/)
-  * Repositorio Git independiente vinculado a la entrega (rama `main`).
-* **Stack Tecnológico**:
-  * Python 3.11 (`py.exe`).
-  * Librerías: `pandas`, `sqlalchemy`, `pyodbc` (ODBC Driver 18 for SQL Server con `Trusted_Connection=yes`).
-* **Hito de Entrega**: 18 de Noviembre (50% de la herramienta ETL y documentación técnica de dimensiones y hechos).
+Cada respuesta del agente debe estructurarse con este formato:
+
+1. **Estado verificado**: Resumen conciso de lo que el agente inspeccionó en el proyecto o la base de datos (qué existe, qué está listo y qué no se tocó).
+2. **Encabezado del paso**: `[MÓDULO/HITO] · Paso X: [Nombre de la acción puntual]`.
+3. **Instrucción para el usuario**: Indicaciones directas de qué archivo abrir/crear, qué tablas consultar o qué código/consulta escribir.
+4. **Propósito y delimitación**: Breve explicación de la idea detrás del paso y delimitación de qué **no** tocar todavía.
+5. **Cierre y llamado a la acción**: *"Cuando lo tengas, avisame y [siguiente micro-paso]"*.
 
 ---
 
-### 3. Rol y Estilo de Comunicación del Agente
+### 3. Contexto Técnico del Entorno
 
-* **Mentor / Copiloto de Datos**: Explicar el "por qué" detrás de las transformaciones, cálculos de medidas, claves subrogadas (*Surrogate Keys*) y modelos dimensionales (Ralph Kimball).
-* **Claridad y Transparencia**: Presentar cambios de forma estructurada, con tablas comparativas y ejemplos legibles.
-* **Enfoque Práctico**: Priorizar que cada paso sea reproducible y verificable directamente en la base de datos del usuario.
+* **Base de Datos Origen (OLTP)**: Microsoft SQL Server (`AdventureWorks2025` en `localhost:1433`).
+* **Base de Datos Destino (OLAP)**: Microsoft SQL Server (`AdventureWorks_DW` en `localhost:1433`).
+* **Autenticación**: Windows Authentication (`Trusted_Connection=yes`, `TrustServerCertificate=yes`).
+* **Entorno de Ejecución**: Python 3.11 (`py.exe`), `pandas`, `sqlalchemy`, `pyodbc`.
+* **Directorio de Entrega**: [`entrega_etl_adventureworks/`](file:///b:/Projects/Universidad/ciencia_datos/entrega_etl_adventureworks/) (repositorio Git independiente, rama `main`).
