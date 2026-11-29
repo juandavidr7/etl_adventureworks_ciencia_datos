@@ -240,7 +240,7 @@ BEGIN
         CurrencyKey INT NOT NULL FOREIGN KEY REFERENCES DimCurrency(CurrencyKey),
         SalesTerritoryKey INT NOT NULL FOREIGN KEY REFERENCES DimSalesTerritory(SalesTerritoryKey),
         SalesOrderNumber NVARCHAR(25) NOT NULL,
-        SalesOrderLineNumber SMALLINT NOT NULL,
+        SalesOrderLineNumber INT NOT NULL,
         RevisionNumber TINYINT NULL,
         OrderQuantity SMALLINT NOT NULL,
         UnitPrice DECIMAL(15, 2) NOT NULL,
@@ -265,7 +265,7 @@ IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'FactInternetSalesReason')
 BEGIN
     CREATE TABLE FactInternetSalesReason (
         SalesOrderNumber NVARCHAR(25) NOT NULL,
-        SalesOrderLineNumber SMALLINT NOT NULL,
+        SalesOrderLineNumber INT NOT NULL,
         SalesReasonKey INT NOT NULL FOREIGN KEY REFERENCES DimSalesReason(SalesReasonKey),
         CONSTRAINT PK_FactInternetSalesReason PRIMARY KEY (SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)
     );
