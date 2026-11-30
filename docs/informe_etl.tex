@@ -10,7 +10,6 @@
 \usepackage{xcolor}
 \usepackage{titlesec}
 \usepackage{float}
-\usepackage{pdflscape}
 \usepackage{amsmath}
 \usepackage{array}
 
@@ -29,8 +28,8 @@
 
 \title{
     \vspace{-1.5cm}
-    \textbf{Informe Técnico: Herramienta ETL y Documentación Dimensional de AdventureWorks}\\
-    \large Data Marts de Ventas por Internet (\textit{Internet Sales}) y Revendedores (\textit{Reseller Sales}) --- Entrega 50\%
+    \textbf{Informe Técnico: Herramienta ETL y Documentación del Modelo Dimensional}\\
+    \large Data Marts de Ventas por Internet y Ventas por Revendedores (50\%)
 }
 \author{
     \textbf{Estudiantes:} Juan David Rincón López \\ Miguel Angel Castillo \\ Daniel Andrade Reyes \\
@@ -43,68 +42,67 @@
 \maketitle
 
 \begin{abstract}
-Este informe documenta la implementación y validación de una herramienta ETL (\textit{Extract, Transform, Load}) desarrollada en Python para poblar los Data Marts de \textit{Internet Sales} y \textit{Reseller Sales} a partir de la base de datos operacional \texttt{AdventureWorks2025} (OLTP) hacia el modelo analítico \texttt{AdventureWorks\_DW} (OLAP) sobre Microsoft SQL Server. Se detalla la arquitectura modular del pipeline, el catálogo completo de dimensiones conformadas, dimensiones específicas por canal y dimensiones degeneradas, la definición formal del nivel de granularidad atómica y la clasificación matemática de los indicadores y medidas en cada tabla de hechos. Finalmente, se presentan los resultados de auditoría ejecutados directamente sobre SQL Server, verificando la coincidencia exacta de 60.398 líneas en ventas por internet, 60.919 líneas en ventas por revendedores y 64.515 registros en la tabla de motivos de compra. El código fuente completo se encuentra disponible en \url{https://github.com/juandavidr7/etl_adventureworks_ciencia_datos}.
+En la entrega anterior se diseñó el modelo dimensional de la bodega de datos aplicando la metodología de Ralph Kimball, respondiendo cómo se separan los canales comerciales de Adventure Works y qué dimensiones los conectan. En esta entrega se presenta la herramienta ETL (\textit{Extract, Transform, Load}) desarrollada en Python para extraer los datos desde la base operacional \texttt{AdventureWorks2025} hacia los Data Marts de ventas por internet (\textit{Internet Sales}) y ventas por revendedores (\textit{Reseller Sales}) en la bodega de datos \texttt{AdventureWorks\_DW} sobre SQL Server. Asimismo, se documentan las dimensiones que participan, el nivel de granularidad de los datos, los indicadores o medidas de cada tabla de hechos y los resultados verificados tras la carga completa. El código fuente del proyecto está disponible en \url{https://github.com/juandavidr7/etl_adventureworks_ciencia_datos}.
 \end{abstract}
 
 \vspace{0.3cm}
 
 % ========================================================
-% SECCIÓN 1: ARQUITECTURA DE LA HERRAMIENTA ETL
+% SECCIÓN 1: INTRODUCCIÓN Y FUNCIONAMIENTO DEL ETL
 % ========================================================
-\section{Arquitectura y Funcionamiento de la Herramienta ETL}
+\section{Introducción y Funcionamiento de la Herramienta ETL}
 
-\subsection{Objetivo e Integración de Entornos}
-En las etapas previas del proyecto se realizó la ingeniería inversa del modelo operacional OLTP (37 tablas seleccionadas en Tercera Forma Normal) y el diseño lógico de la bodega bajo la metodología dimensional de Ralph Kimball. En esta entrega se materializa dicho diseño mediante una herramienta ETL automatizada que separa completamente el entorno transaccional del entorno analítico en Microsoft SQL Server:
+\subsection{Continuidad del Proyecto y Bases de Datos Utilizadas}
+En la Entrega 1 se depuró el modelo relacional de \texttt{AdventureWorks2025} seleccionando 37 tablas en 3FN pensadas para las operaciones diarias de lectura y escritura. Luego, en la Entrega 2 se definió el paso hacia un modelo dimensional orientado a consultas analíticas rápidas, evitando cruzar demasiadas tablas (\textit{JOINs}) en cada reporte.
 
+Para llevar ese diseño a la práctica, la herramienta ETL trabaja sobre dos bases de datos dentro de la instancia local de Microsoft SQL Server:
 \begin{itemize}
-    \item \textbf{Base de Datos Origen (OLTP):} \texttt{AdventureWorks2025}, que almacena las transacciones operacionales normalizadas en los esquemas \texttt{Sales}, \texttt{Person}, \texttt{Production} y \texttt{HumanResources}.
-    \item \textbf{Base de Datos Destino (OLAP / Data Warehouse):} \texttt{AdventureWorks\_DW}, estructurada como una \textbf{Constelación de Hechos} (\textit{Fact Constellation}) compuesta por 12 tablas dimensionales y 3 tablas de hechos.
-    \item \textbf{Stack Tecnológico:} Python 3.11, \texttt{pandas}, \texttt{SQLAlchemy} 2.0 y \texttt{pyodbc} con controlador \textit{ODBC Driver 18 for SQL Server} bajo autenticación integrada de Windows y carga masiva (\texttt{fast\_executemany=True}).
+    \item \textbf{Base de datos origen (operacional):} \texttt{AdventureWorks2025}, de donde Python lee las órdenes, clientes, tiendas, productos, monedas, direcciones y empleados.
+    \item \textbf{Base de datos destino (bodega de datos):} \texttt{AdventureWorks\_DW}, donde se guardan las 12 tablas de dimensiones y las 3 tablas de hechos que conforman los Data Marts de ventas.
 \end{itemize}
 
-\subsection{Estructura Modular del Código}
-Para garantizar mantenibilidad y trazabilidad, el código fuente del pipeline se organizó en módulos desacoplados:
+\subsection{Estructura del Programa ETL en Python}
+El proceso ETL se construyó en Python 3.11 utilizando las librerías \texttt{pandas}, \texttt{SQLAlchemy} y \texttt{pyodbc} (con autenticación integrada de Windows). El proyecto quedó dividido en archivos sencillos según cada etapa del proceso:
 
 \begin{table}[H]
 \centering
 \small
 \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}p{4.3cm} X @{}}
 \toprule
-\textbf{Archivo / Módulo} & \textbf{Responsabilidad dentro del Pipeline ETL} \\
+\textbf{Archivo} & \textbf{Función dentro del proceso ETL} \\
 \midrule
-\texttt{sql/01\_create\_schema.sql} & Script T-SQL DDL que crea las 12 tablas de dimensiones y las 3 tablas de hechos con sus claves primarias (\texttt{IDENTITY} / compuestas) y foráneas en \texttt{AdventureWorks\_DW}. \\
+\texttt{sql/01\_create\_schema.sql} & Script SQL que crea las 12 dimensiones y las 3 tablas de hechos con sus claves primarias y llaves foráneas en \texttt{AdventureWorks\_DW}. \\
 \addlinespace
-\texttt{etl/utils\_etl.py} & Carga la configuración YAML, construye los motores de conexión ODBC hacia \texttt{AdventureWorks2025} y \texttt{AdventureWorks\_DW}, y verifica la existencia previa del esquema destino. \\
+\texttt{etl/utils\_etl.py} & Lee la configuración de \texttt{config.yml}, abre las conexiones a las dos bases de datos en SQL Server y verifica que las tablas destino existan. \\
 \addlinespace
-\texttt{etl/extract.py} & Ejecuta consultas SQL parametrizadas sobre el OLTP para extraer territorios, geografía normalizada, jerarquía de productos, promociones, monedas, clientes, revendedores, empleados, motivos y órdenes discriminadas por \texttt{OnlineOrderFlag}. \\
+\texttt{etl/extract.py} & Ejecuta las consultas SQL sobre \texttt{AdventureWorks2025} para traer los datos crudos de productos, clientes, tiendas, empleados, monedas, promociones y órdenes de venta. \\
 \addlinespace
-\texttt{etl/transform.py} & Genera el calendario \texttt{DimDate}, traduce códigos de moneda, cruza direcciones con \texttt{DimGeography}, extrae atributos reales de columnas XML (\texttt{Demographics}), resuelve claves subrogadas (\textit{Surrogate Keys}) y calcula todas las medidas financieras por línea. \\
+\texttt{etl/transform.py} & Genera la tabla de fechas, limpia y ordena los datos de clientes y tiendas (incluyendo sus encuestas en formato XML), conecta las claves suplentes y calcula los valores de venta, descuento, costo, impuestos y envío por cada línea. \\
 \addlinespace
-\texttt{etl/load.py} & Inspecciona dinámicamente el esquema destino para filtrar columnas válidas, inserta lotes en SQL Server y retorna los DataFrames con las claves autogeneradas para construir diccionarios de cruce (\texttt{lookups}). \\
+\texttt{etl/load.py} & Revisa qué columnas existen en cada tabla de \texttt{AdventureWorks\_DW}, inserta los registros en bloques rápidos y devuelve las claves nuevas generadas por SQL Server. \\
 \addlinespace
-\texttt{main.py} & Orquestador principal que garantiza el orden estricto de ejecución: primero inicializa el esquema, luego carga las dimensiones (almacenando los \texttt{lookups} en memoria) y finalmente transforma y carga las tablas de hechos. \\
+\texttt{main.py} & Archivo principal que coordina el orden del proceso: primero carga todas las dimensiones (guardando las equivalencias entre los IDs viejos y las claves nuevas) y luego transforma y carga las tablas de hechos. \\
 \bottomrule
 \end{tabularx}
-\caption{Componentes del proyecto ETL implementado en Python.}
-\label{tab:modulos_etl}
+\caption{Archivos que componen la herramienta ETL desarrollada en Python.}
+\label{tab:archivos_etl}
 \end{table}
 
-\subsection{Reglas Clave de Transformación Implementadas}
-Durante la construcción del módulo \texttt{transform.py} se resolvieron cuatro reglas críticas de calidad de datos:
+\subsection{Reglas Principales Aplicadas en la Transformación}
+Al pasar los datos desde la base operacional hacia la bodega de datos, el programa resuelve cuatro puntos clave:
 \begin{enumerate}
-    \item \textbf{Resolución de Claves Subrogadas (\textit{Surrogate Keys}):} Las tablas dimensionales generan llaves enteras artificiales autoincrementales en SQL Server (\texttt{ProductKey}, \texttt{CustomerKey}, \texttt{ResellerKey}, etc.), preservando la clave natural del sistema fuente en columnas \texttt{...AlternateKey}. Durante la fase de dimensiones, \texttt{main.py} conserva diccionarios de mapeo en memoria (\texttt{lookups}) para traducir cada identificador operacional al \texttt{Key} analítico correspondiente.
-    \item \textbf{Mapeo Real de Monedas (\texttt{CurrencyKey}):} En la base operacional, las órdenes en dólares estadounidenses presentan \texttt{CurrencyRateID = NULL}. El extractor aplica \texttt{COALESCE(cr.ToCurrencyCode, 'USD')} mediante un \texttt{LEFT JOIN} hacia \texttt{Sales.CurrencyRate}, permitiendo cruzar exactamente las siete divisas presentes en las transacciones (\texttt{USD}, \texttt{AUD}, \texttt{CAD}, \texttt{GBP}, \texttt{EUR}, \texttt{DEM}, \texttt{FRF}).
-    \item \textbf{Vinculación Geográfica Exacta (\texttt{GeographyKey}):} Se verificó en \texttt{AdventureWorks2025} que la combinación \texttt{(City, StateProvinceCode, PostalCode)} identifica de forma única cada una de las 683 ubicaciones de \texttt{DimGeography}. Esto permitió asignar el \texttt{GeographyKey} real y las direcciones (\texttt{AddressLine1}, \texttt{AddressLine2}) a clientes y revendedores sin duplicar registros.
-    \item \textbf{Extracción de Encuestas XML (\texttt{Demographics}):} Los atributos demográficos de clientes (\texttt{IndividualSurvey}) y revendedores (\texttt{StoreSurvey}) residen en columnas XML en el OLTP. Python decodifica dichas etiquetas para recuperar fechas de nacimiento, estado civil, género, hijos, educación, ocupación, rangos salariales, tipo de negocio (\texttt{BM}, \texttt{BS}, \texttt{OS}), ventas anuales, empleados y año de apertura.
+    \item \textbf{Conexión entre claves viejas y claves suplentes:} Al insertar las dimensiones, SQL Server genera claves numéricas nuevas (\texttt{ProductKey}, \texttt{CustomerKey}, \texttt{ResellerKey}, etc.). Para no perder la relación al cargar las ventas, Python arma tablas puente en memoria cruzando por la clave natural del negocio (\texttt{ProductNumber}, \texttt{AccountNumber}, \texttt{CurrencyCode}) y reemplaza el identificador original por la clave suplente correspondiente.
+    \item \textbf{Monedas de las órdenes (\texttt{DimCurrency}):} En \texttt{AdventureWorks2025}, las compras hechas en dólares tienen la columna \texttt{CurrencyRateID} vacía (\texttt{NULL}). El extractor utiliza un \texttt{LEFT JOIN} hacia \texttt{Sales.CurrencyRate} con \texttt{COALESCE(cr.ToCurrencyCode, 'USD')} para no perder las órdenes en dólares y asignar correctamente las demás monedas (\texttt{AUD}, \texttt{CAD}, \texttt{GBP}, \texttt{EUR}, \texttt{DEM}, \texttt{FRF}).
+    \item \textbf{Ubicación geográfica de clientes y tiendas (\texttt{DimGeography}):} Se comprobó que la combinación de ciudad, código de estado/provincia y código postal identifica de forma única las 683 ubicaciones cargadas en \texttt{DimGeography}. Python usa esas tres columnas para asignar el \texttt{GeographyKey} real y guardar la dirección física de cada cliente y tienda revendedora.
+    \item \textbf{Lectura de datos reales en encuestas XML:} Atributos como fecha de nacimiento, género, estado civil, número de hijos, educación, ocupación e ingresos de los clientes (así como el tipo de negocio, ventas anuales y número de empleados de las tiendas) vienen guardados dentro de columnas XML (\texttt{Demographics}). Python lee ese XML para llenar los datos reales en \texttt{DimCustomer} y \texttt{DimReseller}, evitando dejar valores inventados.
 \end{enumerate}
 
 % ========================================================
-% SECCIÓN 2: DIMENSIONES QUE PARTICIPAN EN EL MODELO
+% SECCIÓN 2: DIMENSIONES QUE PARTICIPAN
 % ========================================================
 \section{Dimensiones que Participan en el Modelo}
 
-\subsection{Matriz de Bus del Modelo de Ventas}
-El modelo dimensional implementado responde a una arquitectura en \textbf{Constelación de Hechos}, donde dos procesos comerciales principales (\textit{Internet Sales} y \textit{Reseller Sales}) y una tabla de hechos sin hechos (\textit{FactInternetSalesReason}) comparten dimensiones conformadas. La Tabla~\ref{tab:matriz_bus} resume qué dimensiones participan en cada proceso.
+Siguiendo la metodología de Kimball vista en clase, los dos procesos comerciales de la empresa (ventas por internet y ventas por revendedores) forman una \textbf{Constelación de Hechos}: cada canal tiene su propia tabla de hechos, pero ambos comparten las mismas dimensiones comunes. El Cuadro~\ref{tab:matriz_bus} muestra la Matriz de Bus de los Data Marts implementados.
 
 \begin{table}[H]
 \centering
@@ -118,45 +116,42 @@ El modelo dimensional implementado responde a una arquitectura en \textbf{Conste
 \texttt{FactInternetSalesReason} & & & & & & & & & & \textbf{X} \\
 \bottomrule
 \end{tabularx}
-\caption{Matriz de Bus de los Data Marts de Ventas en \texttt{AdventureWorks\_DW}.}
+\caption{Matriz de Bus de los Data Marts de ventas en \texttt{AdventureWorks\_DW}.}
 \label{tab:matriz_bus}
 \end{table}
 
-\subsection{Dimensiones Conformadas (Compartidas)}
-Las siguientes dimensiones son comunes a ambos canales y garantizan que los reportes comparativos entre ventas web y ventas mayoristas utilicen las mismas jerarquías y criterios de agrupación:
-
+\subsection{Dimensiones Conformadas Compartidas}
+Son las dimensiones que usan ambos canales de venta para analizar y comparar los resultados bajo los mismos criterios:
 \begin{itemize}
-    \item \textbf{\texttt{DimDate} (Dimensión de Roles Múltiples / \textit{Role-Playing}):} Pregenerada algorítmicamente para el periodo 2011--2025 (5.479 días calendario), cubriendo con holgura el rango operacional verificado (30/05/2022 al 11/07/2025). Una misma tabla responde simultáneamente a tres llaves foráneas en las tablas de hechos: fecha de orden (\texttt{OrderDateKey}), fecha límite (\texttt{DueDateKey}) y fecha de envío (\texttt{ShipDateKey}). Su clave primaria entera sigue el formato \texttt{AAAAMMDD}.
-    \item \textbf{\texttt{DimProduct} (Jerarquía en Copo de Nieve / \textit{Snowflake}):} Estructura normalizada en tres tablas para separar el catálogo maestro de sus niveles de agrupación:
+    \item \textbf{\texttt{DimDate} (Múltiples roles de fecha):} Es una tabla prellenada en Python con todos los días entre el 1 de enero de 2011 y el 31 de diciembre de 2025 (5.479 días), con sus columnas de año, semestre, trimestre, mes, día de la semana y fin de semana. Para no crear tres tablas de fechas repetidas, una sola \texttt{DimDate} se conecta tres veces a las ventas mediante las llaves \texttt{OrderDateKey} (fecha de orden), \texttt{DueDateKey} (fecha de vencimiento) y \texttt{ShipDateKey} (fecha de envío).
+    \item \textbf{\texttt{DimProduct} y jerarquía en copo de nieve:} A diferencia de un modelo en estrella donde todo va en una sola tabla, los productos están organizados en \textbf{copo de nieve} divididos en tres niveles:
     \begin{equation}
         \texttt{DimProduct} \;\longleftarrow\; \texttt{DimProductSubcategory} \;\longleftarrow\; \texttt{DimProductCategory}
     \end{equation}
-    Incorpora columnas de vigencia (\texttt{StartDate}, \texttt{EndDate}, \texttt{Status}) para soportar trazabilidad histórica bajo el patrón SCD Tipo 2.
-    \item \textbf{\texttt{DimSalesTerritory}:} Agrupa las zonas comerciales por nombre de territorio, código de país y grupo continental (\textit{North America}, \textit{Europe}, \textit{Pacific}).
-    \item \textbf{\texttt{DimGeography}:} Consolida las 683 combinaciones únicas de ciudad, código y nombre de estado/provincia, país y código postal, vinculadas a \texttt{DimSalesTerritory}. Sirve de soporte geográfico tanto a clientes individuales como a revendedores.
-    \item \textbf{\texttt{DimPromotion}:} Almacena las ofertas especiales provenientes de \texttt{Sales.SpecialOffer}, incluyendo nombre, tipo, categoría, porcentaje de descuento (\texttt{DiscountPct}), fechas de vigencia y cantidades mínimas/máximas.
-    \item \textbf{\texttt{DimCurrency}:} Contiene el catálogo internacional de 105 monedas (\texttt{CurrencyAlternateKey} en código ISO de 3 letras y \texttt{CurrencyName}).
+    Solo \texttt{DimProduct} se conecta directamente a las tablas de hechos, e incluye las columnas \texttt{StartDate}, \texttt{EndDate} y \texttt{Status} para manejar el historial de cambios en dimensiones que cambian lentamente (Tipo 2).
+    \item \textbf{\texttt{DimSalesTerritory} y \texttt{DimGeography}:} \texttt{DimSalesTerritory} agrupa las ventas por región comercial, país y grupo continental. Se conecta con \texttt{DimGeography}, donde se guardan las 683 combinaciones únicas de ciudad, estado o provincia y código postal para ubicar a los clientes y a las tiendas revendedoras.
+    \item \textbf{\texttt{DimCurrency} y \texttt{DimPromotion}:} \texttt{DimCurrency} guarda el catálogo de 105 monedas internacionales y \texttt{DimPromotion} guarda las ofertas de descuento, su porcentaje, tipo, categoría y fechas de inicio y fin.
 \end{itemize}
 
 \subsection{Dimensiones Específicas por Canal y Dimensión Degenerada}
 \begin{itemize}
-    \item \textbf{\texttt{DimCustomer} (Exclusiva de \textit{Internet Sales}):} Representa a los 19.119 compradores individuales B2C. Desnormaliza los datos personales (\texttt{Person.Person}), correo electrónico, teléfono, dirección física (\texttt{GeographyKey}) y perfil sociodemográfico extraído del XML (\texttt{BirthDate}, \texttt{DateFirstPurchase}, \texttt{MaritalStatus}, \texttt{Gender}, \texttt{TotalChildren}, \texttt{Education}, \texttt{Occupation}, \texttt{YearlyIncome}).
-    \item \textbf{\texttt{DimReseller} (Exclusiva de \textit{Reseller Sales}):} Registra las 1.336 cuentas comerciales asociadas a las 701 tiendas mayoristas (\texttt{Sales.Store} y \texttt{Sales.Customer}), incluyendo nombre, código de cuenta (\texttt{ResellerAlternateKey}), teléfono de contacto, ubicación (\texttt{GeographyKey}) y atributos de negocio (\texttt{BusinessType}, \texttt{NumberEmployees}, \texttt{AnnualSales}, \texttt{AnnualRevenue}, \texttt{YearOpened}).
-    \item \textbf{\texttt{DimEmployee} (Exclusiva de \textit{Reseller Sales}):} Reúne a los 290 empleados de la organización con su cargo, departamento actual, correo, teléfono, fechas de nacimiento/contratación y su territorio comercial asignado (\texttt{SalesTerritoryKey}) para los representantes de ventas.
-    \item \textbf{\texttt{DimSalesReason} (Asociada a \textit{Internet Sales}):} Catálogo de 10 razones comerciales de compra (\textit{Price}, \textit{On Promotion}, \textit{Review}, \textit{Quality}, etc.) clasificadas por tipo de motivo.
-    \item \textbf{\texttt{SalesOrderNumber} (Dimensión Degenerada):} Número de orden o factura transaccional almacenado directamente en \texttt{FactInternetSales} y \texttt{FactResellerSales} para agrupar renglones de un mismo pedido sin crear una tabla de dimensión innecesaria.
+    \item \textbf{\texttt{DimCustomer} (Ventas por Internet):} Guarda los datos de los 19.119 clientes particulares que compran en la página web: nombre completo, correo, teléfono, dirección, fecha de nacimiento, fecha de primera compra, ingresos anuales, estado civil, nivel de educación, ocupación y número de hijos.
+    \item \textbf{\texttt{DimReseller} (Ventas por Revendedores):} Guarda la información de las tiendas distribuidoras que compran al por mayor (1.336 cuentas comerciales asociadas a 701 tiendas físicas): nombre de la tienda, tipo de negocio (\textit{Value Added Reseller}, \textit{Specialty Bike Shop}, \textit{Warehouse}), número de empleados, ventas e ingresos anuales, año de apertura, teléfono y dirección.
+    \item \textbf{\texttt{DimEmployee} (Ventas por Revendedores):} Guarda los datos de los 290 empleados de la empresa, incluyendo su cargo, departamento, correo, teléfono, fechas de nacimiento y contratación, y el territorio comercial asignado (\texttt{SalesTerritoryKey}) para los vendedores.
+    \item \textbf{\texttt{DimSalesReason} (Ventas por Internet):} Catálogo de los 10 motivos de compra (por ejemplo, por precio o por promoción) que se cruzan con las ventas web.
+    \item \textbf{\texttt{SalesOrderNumber} (Dimensión degenerada):} Es el número de orden o factura que agrupa todos los productos comprados en un mismo pedido. Se guarda directamente dentro de las tablas de hechos sin tener una tabla de dimensión aparte.
 \end{itemize}
 
 \begin{table}[H]
 \centering
 \footnotesize
-\begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.5cm} X @{}}
+\begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}p{3.5cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.5cm} X @{}}
 \toprule
-\textbf{Tabla OLAP} & \textbf{Clave Primaria} & \textbf{Clave Natural} & \textbf{Fuentes en \texttt{AdventureWorks2025}} \\
+\textbf{Tabla en la Bodega} & \textbf{Clave Suplente (PK)} & \textbf{Clave Natural} & \textbf{Tablas origen en \texttt{AdventureWorks2025}} \\
 \midrule
-\texttt{DimDate} & \texttt{DateKey} & \texttt{FullDate} & Generada en Python (\texttt{2011-01-01} a \texttt{2025-12-31}) \\
+\texttt{DimDate} & \texttt{DateKey} & \texttt{FullDate} & Generada en Python (2011--2025) \\
 \texttt{DimSalesTerritory} & \texttt{SalesTerritoryKey} & \texttt{TerritoryAlternateKey} & \texttt{Sales.SalesTerritory} \\
-\texttt{DimGeography} & \texttt{GeographyKey} & \texttt{City+State+Postal} & \texttt{Person.Address}, \texttt{StateProvince}, \texttt{CountryRegion} \\
+\texttt{DimGeography} & \texttt{GeographyKey} & Ciudad+Estado+CP & \texttt{Person.Address}, \texttt{StateProvince}, \texttt{CountryRegion} \\
 \texttt{DimProductCategory} & \texttt{ProductCategoryKey} & \texttt{CategoryAlternateKey} & \texttt{Production.ProductCategory} \\
 \texttt{DimProductSubcategory} & \texttt{ProductSubcategoryKey} & \texttt{SubcategoryAlternateKey} & \texttt{Production.ProductSubcategory} \\
 \texttt{DimProduct} & \texttt{ProductKey} & \texttt{ProductAlternateKey} & \texttt{Production.Product}, \texttt{ProductModel} \\
@@ -168,8 +163,8 @@ Las siguientes dimensiones son comunes a ambos canales y garantizan que los repo
 \texttt{DimSalesReason} & \texttt{SalesReasonKey} & \texttt{SalesReasonAlternateKey} & \texttt{Sales.SalesReason} \\
 \bottomrule
 \end{tabularx}
-\caption{Diccionario estructural de las 12 dimensiones implementadas en \texttt{AdventureWorks\_DW}.}
-\label{tab:diccionario_dimensiones}
+\caption{Resumen de las 12 tablas dimensionales creadas en \texttt{AdventureWorks\_DW}.}
+\label{tab:resumen_dimensiones}
 \end{table}
 
 % ========================================================
@@ -177,17 +172,15 @@ Las siguientes dimensiones son comunes a ambos canales y garantizan que los repo
 % ========================================================
 \section{Nivel de Granularidad de los Datos}
 
-Definir el grano con precisión evita duplicidades en las agregaciones y asegura la trazabilidad exacta contra la base operacional:
-
 \begin{enumerate}
-    \item \textbf{Granularidad de \texttt{FactInternetSales} y \texttt{FactResellerSales}:}
-    El nivel de detalle atómico corresponde a \textbf{una línea individual facturada dentro de una orden de pedido} (\textit{Sales Order Line Item}). Si una orden incluye tres productos diferentes, genera tres filas independientes en la tabla de hechos, todas compartiendo el mismo número de orden pero diferenciadas por su número de línea.
+    \item \textbf{Granularidad en \texttt{FactInternetSales} y \texttt{FactResellerSales}:}
+    Para ambos procesos comerciales, el nivel de detalle corresponde a \textbf{una línea individual facturada dentro de una orden de pedido}. Si una factura incluye tres productos distintos, se crean tres filas separadas en la tabla de hechos.
     \begin{itemize}
-        \item \textbf{Clave Primaria Compuesta:} \texttt{(SalesOrderNumber, SalesOrderLineNumber)}, mapeada desde el par operacional \texttt{(SalesOrderID, SalesOrderDetailID)}. Dado que el identificador de detalle en AdventureWorks supera el límite de \texttt{SMALLINT} (32.767), la columna \texttt{SalesOrderLineNumber} se definió como \texttt{INT}.
-        \item \textbf{Regla de Disyunción por Canal:} Los registros se particionan estrictamente mediante el atributo \texttt{OnlineOrderFlag} de \texttt{Sales.SalesOrderHeader}: las filas con \texttt{OnlineOrderFlag = 1} alimentan \texttt{FactInternetSales} (venta directa B2C) y las filas con \texttt{OnlineOrderFlag = 0} alimentan \texttt{FactResellerSales} (venta asistida B2B).
+        \item \textbf{Clave primaria compuesta:} \texttt{(SalesOrderNumber, SalesOrderLineNumber)}, proveniente de \texttt{SalesOrderNumber} en \texttt{Sales.SalesOrderHeader} y \texttt{SalesOrderDetailID} en \texttt{Sales.SalesOrderDetail}. Como este identificador supera el límite de un entero corto (\texttt{32.767}), la columna \texttt{SalesOrderLineNumber} se definió como \texttt{INT}.
+        \item \textbf{Separación entre canales:} El ETL separa los pedidos usando la columna \texttt{OnlineOrderFlag} del encabezado: cuando vale \texttt{1} va a \texttt{FactInternetSales} (venta por internet), y cuando vale \texttt{0} va a \texttt{FactResellerSales} (venta por revendedores).
     \end{itemize}
-    \item \textbf{Granularidad de \texttt{FactInternetSalesReason}:}
-    Debido a que una misma compra web puede estar motivada por más de una razón simultánea (por ejemplo, precio y promoción), cruzar directamente los motivos sobre \texttt{FactInternetSales} duplicaría las cifras monetarias. Por ello se emplea una \textbf{tabla de hechos sin hechos} (\textit{Factless Fact Table}) cuya granularidad es \textbf{la asociación entre una línea de pedido por internet y un motivo de venta}, identificada por \texttt{(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)}.
+    \item \textbf{Granularidad en \texttt{FactInternetSalesReason}:}
+    En las compras por internet, una orden puede estar asociada a varios motivos de compra al mismo tiempo. Para registrar esa información sin repetir las filas de venta ni alterar las sumas de dinero en \texttt{FactInternetSales}, la granularidad de esta \textbf{tabla de hechos sin hechos} corresponde a \textbf{cada combinación entre una línea de orden por internet y un motivo de compra}: \texttt{(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)}.
 \end{enumerate}
 
 % ========================================================
@@ -195,8 +188,8 @@ Definir el grano con precisión evita duplicidades en las agregaciones y asegura
 % ========================================================
 \section{Tablas de Hechos e Indicadores (Medidas)}
 
-\subsection{Estructura y Llaves de las Tablas de Hechos}
-La Tabla~\ref{tab:estructura_hechos} resume la conformación de llaves foráneas y medidas contenidas en las tres tablas de hechos del Data Warehouse.
+\subsection{Estructura de las Tres Tablas de Hechos}
+El Cuadro~\ref{tab:estructura_hechos} detalla las llaves foráneas, las dimensiones degeneradas y las medidas que guarda cada tabla de hechos en \texttt{AdventureWorks\_DW}.
 
 \begin{table}[H]
 \centering
@@ -209,124 +202,115 @@ La Tabla~\ref{tab:estructura_hechos} resume la conformación de llaves foráneas
 \addlinespace
 \texttt{FactResellerSales} & \texttt{ProductKey}, \texttt{OrderDateKey}, \texttt{DueDateKey}, \texttt{ShipDateKey}, \texttt{ResellerKey}, \texttt{EmployeeKey}, \texttt{PromotionKey}, \texttt{CurrencyKey}, \texttt{SalesTerritoryKey}, \texttt{SalesOrderNumber}, \texttt{SalesOrderLineNumber} & \texttt{OrderQuantity}, \texttt{UnitPrice}, \texttt{ExtendedAmount}, \texttt{UnitPriceDiscountPct}, \texttt{DiscountAmount}, \texttt{ProductStandardCost}, \texttt{TotalProductCost}, \texttt{SalesAmount}, \texttt{TaxAmt}, \texttt{Freight} \\
 \addlinespace
-\texttt{FactInternetSalesReason} & \texttt{SalesOrderNumber}, \texttt{SalesOrderLineNumber}, \texttt{SalesReasonKey} & Sin columnas de medidas numéricas (\textit{Factless Fact Table}) \\
+\texttt{FactInternetSalesReason} & \texttt{SalesOrderNumber}, \texttt{SalesOrderLineNumber}, \texttt{SalesReasonKey} & Sin medidas numéricas (tabla de hechos sin hechos) \\
 \bottomrule
 \end{tabularx}
-\caption{Resumen estructural de las tablas de hechos en \texttt{AdventureWorks\_DW}.}
+\caption{Llaves y medidas de las tablas de hechos implementadas.}
 \label{tab:estructura_hechos}
 \end{table}
 
-\subsection{Clasificación y Cálculo de los Indicadores}
-Siguiendo el comportamiento matemático frente a las operaciones de agregación en consultas analíticas, los indicadores de \texttt{FactInternetSales} y \texttt{FactResellerSales} se clasifican en tres grupos:
+\subsection{Clasificación de los Indicadores y Medidas}
+Según su comportamiento en las consultas de análisis, las medidas numéricas de \texttt{FactInternetSales} y \texttt{FactResellerSales} se dividen de la siguiente manera:
 
-\subsubsection{Medidas Aditivas}
-Son valores numéricos que pueden sumarse válidamente a través de cualquier combinación de dimensiones (tiempo, producto, territorio, cliente o revendedor):
+\subsubsection{Hechos Aditivos (se pueden sumar por todas las dimensiones)}
 \begin{itemize}
-    \item \textbf{\texttt{OrderQuantity}:} Número de unidades físicas vendidas en la línea de orden (\texttt{OrderQty}).
-    \item \textbf{\texttt{ExtendedAmount}:} Monto bruto de la venta antes de descuentos:
+    \item \textbf{\texttt{OrderQuantity}:} Cantidad de unidades ordenadas en la línea de venta.
+    \item \textbf{\texttt{ExtendedAmount}:} Monto bruto antes de descuentos:
     \begin{equation}
         \text{ExtendedAmount} = \text{OrderQuantity} \times \text{UnitPrice}
     \end{equation}
-    \item \textbf{\texttt{DiscountAmount}:} Valor monetario total descontado en la línea:
+    \item \textbf{\texttt{DiscountAmount}:} Valor del descuento aplicado en la línea:
     \begin{equation}
         \text{DiscountAmount} = \text{ExtendedAmount} \times \text{UnitPriceDiscountPct}
     \end{equation}
-    \item \textbf{\texttt{SalesAmount}:} Monto neto facturado de la línea (sin impuestos ni fletes):
+    \item \textbf{\texttt{SalesAmount}:} Valor neto de la venta:
     \begin{equation}
         \text{SalesAmount} = \text{ExtendedAmount} - \text{DiscountAmount}
     \end{equation}
-    \item \textbf{\texttt{TotalProductCost}:} Costo estándar total asociado a las unidades despachadas:
+    \item \textbf{\texttt{TotalProductCost}:} Costo total del producto vendido:
     \begin{equation}
         \text{TotalProductCost} = \text{OrderQuantity} \times \text{ProductStandardCost}
     \end{equation}
-    \item \textbf{\texttt{TaxAmt} y \texttt{Freight} (Prorrateados):} En el sistema operacional OLTP, los impuestos (\texttt{TaxAmt}) y el costo de flete (\texttt{Freight}) se registran únicamente en la cabecera de la orden (\texttt{SalesOrderHeader}). Para bajarlos a la granularidad de línea sin inflar los totales al sumar, el ETL los prorratea proporcionalmente según el peso de cada renglón sobre el subtotal de la orden:
+    \item \textbf{\texttt{TaxAmt} y \texttt{Freight}:} En la base operacional, los impuestos y el costo de envío están guardados una sola vez en el encabezado de la orden. Si se copiaran iguales en cada línea, al sumarlos se multiplicarían varias veces. Por eso, el ETL reparte el impuesto y el envío entre las líneas de la orden según el peso de cada línea (\texttt{LineTotal / SubTotal}):
     \begin{equation}
-        \text{TaxAmt}_{\text{línea}} = \text{TaxAmt}_{\text{cabecera}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right), \qquad
-        \text{Freight}_{\text{línea}} = \text{Freight}_{\text{cabecera}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right)
+        \text{TaxAmt}_{\text{línea}} = \text{TaxAmt}_{\text{orden}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right), \qquad
+        \text{Freight}_{\text{línea}} = \text{Freight}_{\text{orden}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right)
     \end{equation}
 \end{itemize}
 
-\subsubsection{Medidas No Aditivas}
-Son razones, porcentajes o precios unitarios cuyo valor no debe sumarse entre filas sino agregarse mediante promedios (\texttt{AVG}), promedios ponderados, mínimos o máximos:
+\subsubsection{Hechos No Aditivos (no se deben sumar directamente)}
+Corresponden a precios unitarios y porcentajes que deben consultarse mediante promedios, mínimos o máximos:
 \begin{itemize}
-    \item \textbf{\texttt{UnitPrice}:} Precio unitario pactado en la transacción (redondeado a 2 decimales).
-    \item \textbf{\texttt{ProductStandardCost}:} Costo estándar unitario vigente del producto en \texttt{DimProduct}.
-    \item \textbf{\texttt{UnitPriceDiscountPct}:} Porcentaje de descuento aplicado por unidad ($0{,}0000$ a $1{,}0000$).
+    \item \textbf{\texttt{UnitPrice}:} Precio unitario de venta.
+    \item \textbf{\texttt{ProductStandardCost}:} Costo estándar unitario del producto.
+    \item \textbf{\texttt{UnitPriceDiscountPct}:} Porcentaje de descuento aplicado por unidad.
 \end{itemize}
 
-\subsubsection{Indicadores Derivados y de Tablas sin Hechos}
-A partir de las medidas almacenadas, las herramientas de visualización calculan indicadores de rentabilidad y comportamiento comercial:
-\begin{itemize}
-    \item \textbf{Margen Bruto (\textit{Gross Margin}):} $\text{GrossMargin} = \text{SalesAmount} - \text{TotalProductCost}$.
-    \item \textbf{Porcentaje de Margen:} $\text{GrossMarginPct} = \left(\frac{\text{SalesAmount} - \text{TotalProductCost}}{\text{SalesAmount}}\right) \times 100\%$.
-    \item \textbf{Ticket Promedio por Orden (\textit{AOV}):} $\text{AOV} = \frac{\sum \text{SalesAmount}}{\text{COUNT}(\text{DISTINCT } \text{SalesOrderNumber})}$.
-    \item \textbf{Frecuencia de Motivos (\texttt{FactInternetSalesReason}):} Conteo de líneas o pedidos distintos asociados a cada motivo (\texttt{COUNT(*)} o \texttt{COUNT(DISTINCT SalesOrderNumber)}).
-\end{itemize}
+\subsubsection{Indicadores Derivados y Conteo de Motivos}
+A partir de las medidas guardadas, los reportes pueden calcular directamente el \textbf{margen bruto} ($\text{SalesAmount} - \text{TotalProductCost}$) y el \textbf{porcentaje de margen} ($(\text{Margen Bruto} / \text{SalesAmount}) \times 100\%$). Por su parte, \texttt{FactInternetSalesReason} no guarda dinero ni cantidades, sino que sirve para contar cuántas compras se realizaron por cada motivo.
 
 % ========================================================
-% SECCIÓN 5: VALIDACIÓN Y RESULTADOS EN SQL SERVER
+% SECCIÓN 5: VERIFICACIÓN DE RESULTADOS EN SQL SERVER
 % ========================================================
-\section{Validación de Carga y Auditoría de Resultados}
+\section{Verificación de la Carga en SQL Server}
 
-Una vez completado el pipeline ETL (\texttt{py -3.11 main.py}), se realizaron auditorías cruzadas mediante SQL Server Management Studio (SSMS) comparando la base origen \texttt{AdventureWorks2025} contra el Data Warehouse \texttt{AdventureWorks\_DW}.
+Tras ejecutar el proceso completo en Python (\texttt{py -3.11 main.py}), se validaron directamente en SQL Server Management Studio (SSMS) los conteos de filas, las unidades vendidas, el dinero total y el cruce real de llaves entre las dos bases de datos.
 
-\subsection{Auditoría de Conteos y Cobertura de Claves}
-La Tabla~\ref{tab:auditoria_conteos} evidencia la coincidencia exacta de registros entre el sistema transaccional y la bodega de datos, así como la diversidad real de claves foráneas pobladas.
+\subsection{Conteo de Registros y Cobertura de Llaves}
+El Cuadro~\ref{tab:verificacion_conteos} muestra que todas las líneas de venta de \texttt{AdventureWorks2025} pasaron completas a \texttt{AdventureWorks\_DW} sin perder ni duplicar filas.
 
 \begin{table}[H]
 \centering
 \small
 \begin{tabularx}{\textwidth}{@{} l r r X @{}}
 \toprule
-\textbf{Tabla en \texttt{AdventureWorks\_DW}} & \textbf{Filas Cargadas} & \textbf{Claves Distintas en Uso} & \textbf{Observación de Auditoría} \\
+\textbf{Tabla en \texttt{AdventureWorks\_DW}} & \textbf{Filas Cargadas} & \textbf{Claves Distintas Usadas} & \textbf{Verificación contra el Origen} \\
 \midrule
-\texttt{FactInternetSales} & 60.398 & 27.659 órdenes & Coincide 100\% con \texttt{OnlineOrderFlag = 1}. \\
-\texttt{FactResellerSales} & 60.919 & 3.806 órdenes & Coincide 100\% con \texttt{OnlineOrderFlag = 0}. \\
-\texttt{FactInternetSalesReason} & 64.515 & 7 motivos activos & Motivo principal: \textit{Price} (47.733 ocurrencias). \\
-\texttt{DimDate} & 5.479 & --- & Calendario completo 2011--2025 (1.139 días activos). \\
-\texttt{DimProduct} & 504 & 130 (Inet) / 250 (Res) & Jerarquía completa en 4 categorías y 37 subcategorías. \\
-\texttt{DimCustomer} & 19.119 & 18.484 activos & Datos reales del XML \textit{IndividualSurvey}. \\
-\texttt{DimReseller} & 1.336 & 635 activos & Mapeo exacto por \texttt{CustomerID} a 701 tiendas. \\
-\texttt{DimEmployee} & 290 & 17 vendedores & Conectados con sus territorios en \texttt{DimSalesTerritory}. \\
-\texttt{DimGeography} & 683 & 10 territorios & Coincide 100\% con \texttt{(City, State, PostalCode)} únicos. \\
+\texttt{FactInternetSales} & 60.398 & 27.659 órdenes & Igual a las líneas con \texttt{OnlineOrderFlag = 1}. \\
+\texttt{FactResellerSales} & 60.919 & 3.806 órdenes & Igual a las líneas con \texttt{OnlineOrderFlag = 0}. \\
+\texttt{FactInternetSalesReason} & 64.515 & 7 motivos & Motivo más frecuente: \textit{Price} (47.733). \\
+\texttt{DimDate} & 5.479 & --- & Cubre 2011--2025 (rango real 2022-05-30 a 2025-07-11). \\
+\texttt{DimProduct} & 504 & 130 (Web) / 250 (Tiendas) & Conectada a 4 categorías y 37 subcategorías. \\
+\texttt{DimCustomer} & 19.119 & 18.484 clientes & Con datos reales de XML \textit{IndividualSurvey}. \\
+\texttt{DimReseller} & 1.336 & 635 tiendas & Conectadas por \texttt{CustomerID} real. \\
+\texttt{DimEmployee} & 290 & 17 vendedores & Cada vendedor conectado a su territorio. \\
+\texttt{DimGeography} & 683 & 10 territorios & Coincide con las 683 ubicaciones únicas del origen. \\
 \bottomrule
 \end{tabularx}
-\caption{Conteos verificados en \texttt{AdventureWorks\_DW} tras la ejecución completa del ETL.}
-\label{tab:auditoria_conteos}
+\caption{Conteos verificados en \texttt{AdventureWorks\_DW} después de ejecutar el ETL.}
+\label{tab:verificacion_conteos}
 \end{table}
 
-\subsection{Auditoría de Unidades y Totales Financieros}
-La Tabla~\ref{tab:auditoria_montos} muestra las métricas financieras consolidadas de ambos canales. Las unidades vendidas coinciden al 100\% entre el OLTP y el OLAP (\textbf{60.398} unidades en Internet y \textbf{214.516} unidades en Revendedores).
+\subsection{Comparación de Unidades y Totales de Dinero}
+Al comparar la suma de unidades vendidas y el dinero neto entre \texttt{AdventureWorks2025} y \texttt{AdventureWorks\_DW} (Cuadro~\ref{tab:verificacion_montos}), las unidades coinciden exactamente (\textbf{60.398} en internet y \textbf{214.516} en revendedores).
 
 \begin{table}[H]
 \centering
 \small
 \begin{tabularx}{\textwidth}{@{} X r r r @{}}
 \toprule
-\textbf{Métrica / Indicador Verificado} & \textbf{Internet Sales} & \textbf{Reseller Sales} & \textbf{Total Consolidado} \\
+\textbf{Medida / Indicador Verificado} & \textbf{Ventas Internet} & \textbf{Ventas Revendedores} & \textbf{Total} \\
 \midrule
-Órdenes únicas (\texttt{SalesOrderNumber}) & 27.659 & 3.806 & 31.465 \\
-Líneas de detalle facturadas & 60.398 & 60.919 & 121.317 \\
+Órdenes (\texttt{SalesOrderNumber}) & 27.659 & 3.806 & 31.465 \\
+Líneas de pedido & 60.398 & 60.919 & 121.317 \\
 Unidades vendidas (\texttt{OrderQuantity}) & 60.398 & 214.516 & 274.914 \\
 Monto bruto (\texttt{ExtendedAmount}) & \$29.358.677,89 & \$81.014.803,30 & \$110.373.481,19 \\
 Descuentos (\texttt{DiscountAmount}) & \$0,00 & \$527.507,94 & \$527.507,94 \\
-Ventas netas DWH (\texttt{SalesAmount}) & \$29.358.677,89 & \$80.487.295,36 & \$109.845.973,25 \\
-Ventas netas OLTP (\texttt{LineTotal}) & \$29.358.677,22 & \$80.487.704,18 & \$109.846.381,40 \\
-Costo estándar total (\texttt{TotalProductCost}) & \$17.670.800,41 & \$82.803.837,85 & \$100.474.638,26 \\
-Impuestos prorrateados (\texttt{TaxAmt}) & \$2.348.732,52 & \$7.838.281,15 & \$10.187.013,67 \\
-Fletes prorrateados (\texttt{Freight}) & \$733.870,15 & \$2.449.463,66 & \$3.183.333,81 \\
+Ventas netas bodega (\texttt{SalesAmount}) & \$29.358.677,89 & \$80.487.295,36 & \$109.845.973,25 \\
+Ventas netas origen (\texttt{LineTotal}) & \$29.358.677,22 & \$80.487.704,18 & \$109.846.381,40 \\
+Costo total (\texttt{TotalProductCost}) & \$17.670.800,41 & \$82.803.837,85 & \$100.474.638,26 \\
+Impuestos (\texttt{TaxAmt}) & \$2.348.732,52 & \$7.838.281,15 & \$10.187.013,67 \\
+Fletes (\texttt{Freight}) & \$733.870,15 & \$2.449.463,66 & \$3.183.333,81 \\
 \bottomrule
 \end{tabularx}
-\caption{Consolidado financiero verificado directamente sobre \texttt{AdventureWorks\_DW}.}
-\label{tab:auditoria_montos}
+\caption{Comparación de unidades y montos verificados en SQL Server.}
+\label{tab:verificacion_montos}
 \end{table}
 
-\textbf{Nota técnica sobre precisión decimal:} La mínima diferencia observada entre \texttt{SalesAmount} del DWH y \texttt{LineTotal} del OLTP (\$0,67 en Internet y \$408,82 en Revendedores, equivalente al 0,0005\% sobre \$80,4 millones) se debe a que el ETL redondea el atributo \texttt{UnitPrice} a 2 decimales antes de multiplicarlo por la cantidad de unidades, mientras que el tipo \texttt{money} en el sistema operacional conserva 4 decimales internos en la multiplicación.
+La diferencia mínima entre \texttt{SalesAmount} y \texttt{LineTotal} (\$0,67 en internet y \$408,82 en revendedores, equivalente al 0,0005\% sobre \$80,4 millones) se debe a que en la transformación Python redondea el precio unitario (\texttt{UnitPrice}) a 2 decimales antes de multiplicarlo por la cantidad, mientras que la base operacional conserva 4 decimales internos en la multiplicación.
 
-\subsection{Distribución Real de Monedas y Prueba de Integridad Referencial}
-El mapeo de \texttt{CurrencyKey} reflejó correctamente las transacciones internacionales en ambos canales: en \textit{Internet Sales} se registraron 33.400 líneas en \texttt{USD}, 12.988 en \texttt{AUD}, 7.135 en \texttt{CAD}, 6.740 en \texttt{GBP}, 76 en \texttt{DEM} y 59 en \texttt{FRF}; por su parte, en \textit{Reseller Sales} se registraron 41.884 líneas en \texttt{USD}, 11.444 en \texttt{CAD}, 3.520 en \texttt{GBP}, 2.358 en \texttt{EUR} y 1.713 en \texttt{AUD}.
-
-Asimismo, al consultar la línea 353 de la orden \texttt{SO43697} en \texttt{FactInternetSales} cruzada con sus dimensiones (\texttt{DimDate}, \texttt{DimProduct} y \texttt{DimCustomer}), SQL Server resolvió exactamente el registro esperado: fecha \texttt{2022-05-30}, producto \texttt{BK-R93R-62} (\textit{Road-150 Red, 62}), cliente \textit{Cole Watson}, 1 unidad y venta neta de \$3.578,27.
+\subsection{Monedas Reales y Comprobación de Cruces}
+En \texttt{FactInternetSales} quedaron registradas las 6 monedas reales del canal web (33.400 líneas en \texttt{USD}, 12.988 en \texttt{AUD}, 7.135 en \texttt{CAD}, 6.740 en \texttt{GBP}, 76 en \texttt{DEM} y 59 en \texttt{FRF}), y en \texttt{FactResellerSales} las 5 monedas reales de revendedores (41.884 en \texttt{USD}, 11.444 en \texttt{CAD}, 3.520 en \texttt{GBP}, 2.358 en \texttt{EUR} y 1.713 en \texttt{AUD}). Adicionalmente, al consultar la orden \texttt{SO43697} (línea 353) cruzando \texttt{FactInternetSales} con \texttt{DimDate}, \texttt{DimProduct} y \texttt{DimCustomer}, SQL Server devolvió correctamente la fecha \texttt{2022-05-30}, el producto \texttt{BK-R93R-62} (\textit{Road-150 Red, 62}), el cliente \textit{Cole Watson}, 1 unidad y venta de \$3.578,27.
 
 % ========================================================
 % SECCIÓN 6: CONCLUSIONES
@@ -334,9 +318,9 @@ Asimismo, al consultar la línea 353 de la orden \texttt{SO43697} en \texttt{Fac
 \section{Conclusiones}
 
 \begin{enumerate}
-    \item \textbf{Materialización del Modelo Dimensional:} La herramienta ETL desarrollada en Python logró transformar la arquitectura normalizada de 37 tablas operacionales en un modelo en Constelación de Hechos sobre SQL Server, preservando el 100\% de las 121.317 líneas de venta y separando limpiamente los canales B2C (\textit{Internet Sales}) y B2B (\textit{Reseller Sales}).
-    \item \textbf{Calidad e Integridad de los Datos:} La extracción de encuestas XML (\texttt{Demographics}), el mapeo de las 683 ubicaciones de \texttt{DimGeography}, la traducción por \texttt{CustomerID} hacia las 635 cuentas activas de revendedores y la resolución de las divisas desde \texttt{CurrencyRate} eliminaron cualquier valor ficticio en la bodega de datos.
-    \item \textbf{Preparación para Analítica Visual:} La definición estricta de la granularidad por línea de orden, el prorrateo de impuestos y fletes, y la separación entre medidas aditivas y no aditivas dejan la base \texttt{AdventureWorks\_DW} lista para conectarse directamente a tableros de inteligencia de negocios (Power BI) sin riesgo de duplicidad en las sumas.
+    \item \textbf{Construcción completa del proceso ETL:} Se implementó en Python el flujo de extracción, transformación y carga que toma los datos de \texttt{AdventureWorks2025} y alimenta los Data Marts de ventas por internet y ventas por revendedores en \texttt{AdventureWorks\_DW} sobre SQL Server.
+    \item \textbf{Integridad de dimensiones y medidas:} Todas las 60.398 líneas de internet y 60.919 líneas de revendedores quedaron conectadas mediante claves suplentes hacia sus fechas, productos, clientes, tiendas, vendedores, territorios, promociones y monedas reales, respetando la granularidad por línea de orden y separando los hechos aditivos de los no aditivos.
+    \item \textbf{Base lista para visualización:} Con los conteos, unidades, montos y cruces validados directamente en SQL Server, los dos Data Marts quedan listos para conectarse a la herramienta de visualización y análisis en la siguiente etapa del proyecto.
 \end{enumerate}
 
 % ========================================================
@@ -345,8 +329,9 @@ Asimismo, al consultar la línea 353 de la orden \texttt{SO43697} en \texttt{Fac
 \section*{Referencias Bibliográficas}
 \begin{itemize}
     \item Kimball, R., \& Ross, M. (2013). \textit{The Data Warehouse Toolkit: The Definitive Guide to Dimensional Modeling} (3rd ed.). John Wiley \& Sons.
+    \item Inmon, W. H. (2005). \textit{Building the Data Warehouse} (4th ed.). John Wiley \& Sons.
     \item Microsoft Corporation. (2024). \textit{AdventureWorks Sample Databases and Data Warehouse Schema Documentation}. Microsoft Learn.
-    \item McKinney, W. (2022). \textit{Python for Data Analysis: Data Wrangling with pandas, NumPy, and Jupyter} (3rd ed.). O'Reilly Media.
+    \item Elmasri, R., \& Navathe, S. B. (2016). \textit{Fundamentals of Database Systems} (7th ed.). Pearson.
 \end{itemize}
 
 \end{document}

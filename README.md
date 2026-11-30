@@ -1,48 +1,46 @@
 # Herramienta ETL — Data Marts de Ventas AdventureWorks
 **Asignatura:** Ciencia de Datos
 
-Herramienta ETL modular desarrollada en Python (`pandas`, `sqlalchemy`, `pyodbc`) para extraer datos operacionales de **AdventureWorks2025 (OLTP)** y construir los Data Marts de **Ventas por Internet (*Internet Sales*)** y **Ventas por Revendedores (*Reseller Sales*)** en **AdventureWorks_DW (OLAP)** sobre **Microsoft SQL Server**.
+Herramienta ETL modular desarrollada en Python (`pandas`, `SQLAlchemy`, `pyodbc`) para extraer datos operacionales de **AdventureWorks2025** y cargar los Data Marts de **Ventas por Internet (*Internet Sales*)** y **Ventas por Revendedores (*Reseller Sales*)** en la bodega de datos **AdventureWorks_DW** sobre **Microsoft SQL Server**.
 
 ---
 
 ## 📌 Modelo Dimensional (Respuestas Clave)
 
 ### 1. Dimensiones que participan
-El modelo sigue un esquema en **Constelación de Hechos (*Fact Constellation*)** bajo la metodología de Ralph Kimball:
+El modelo forma una **Constelación de Hechos** siguiendo la metodología de Ralph Kimball:
 
-* **Dimensiones Conformadas (Compartidas entre ambos canales):**
-  * `DimDate`: Calendario pregenerado con 3 roles (*Role-Playing*): `OrderDateKey`, `DueDateKey` y `ShipDateKey`.
-  * `DimProduct`: Jerarquía en copo de nieve (*Snowflake*): `DimProduct` ← `DimProductSubcategory` ← `DimProductCategory`.
-  * `DimSalesTerritory` y `DimGeography`: Estructura comercial y localización geográfica.
-  * `DimPromotion`: Catálogo de promociones y ofertas (`Sales.SpecialOffer`).
+* **Dimensiones Conformadas (compartidas entre ambos canales):**
+  * `DimDate`: Calendario prellenado (2011–2025) conectado con tres roles de fecha: `OrderDateKey`, `DueDateKey` y `ShipDateKey`.
+  * `DimProduct`: Jerarquía en **copo de nieve** dividida en `DimProduct` ← `DimProductSubcategory` ← `DimProductCategory`.
+  * `DimSalesTerritory` y `DimGeography`: Regiones comerciales, países, estados y ciudades.
+  * `DimPromotion`: Catálogo de promociones y descuentos (`Sales.SpecialOffer`).
   * `DimCurrency`: Catálogo de monedas internacionales (`Sales.Currency`).
 * **Dimensiones Específicas por Canal:**
-  * **Internet Sales:** `DimCustomer` (clientes B2C) y `DimSalesReason` (motivos de compra).
-  * **Reseller Sales:** `DimReseller` (tiendas mayoristas B2B) y `DimEmployee` (vendedores asignados).
-* **Dimensión Degenerada:** `SalesOrderNumber` (número de orden almacenado directamente en las tablas de hechos).
+  * **Ventas por Internet:** `DimCustomer` (clientes particulares) y `DimSalesReason` (motivos de compra).
+  * **Ventas por Revendedores:** `DimReseller` (tiendas mayoristas) y `DimEmployee` (empleados y vendedores).
+* **Dimensión Degenerada:** `SalesOrderNumber` (número de orden guardado directamente en las tablas de hechos).
 
 ### 2. Nivel de granularidad de los datos
-* **Tablas de hechos principales (`FactInternetSales` y `FactResellerSales`):** **Una línea individual facturada dentro de una orden de pedido**, identificada de forma única por `(SalesOrderNumber, SalesOrderLineNumber)` (proveniente de `SalesOrderID` + `SalesOrderDetailID`).
-  * Discriminante de canal en `Sales.SalesOrderHeader`: `OnlineOrderFlag = 1` para Internet Sales y `OnlineOrderFlag = 0` para Reseller Sales.
-* **Tabla de hechos sin hechos (`FactInternetSalesReason`):** Asociación individual entre una línea de orden web y un motivo de compra: `(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)`.
+* **Tablas de hechos principales (`FactInternetSales` y `FactResellerSales`):** **Una línea individual facturada dentro de una orden de pedido**, identificada por `(SalesOrderNumber, SalesOrderLineNumber)` (proveniente de `SalesOrderNumber` y `SalesOrderDetailID`).
+  * Separación de canales por `OnlineOrderFlag` en `Sales.SalesOrderHeader`: `1` para ventas por internet y `0` para ventas por revendedores.
+* **Tabla de hechos sin hechos (`FactInternetSalesReason`):** Cada combinación entre una línea de orden por internet y un motivo de compra: `(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)`.
 
 ### 3. Indicadores (Medidas) de cada tabla de hechos
-* **Medidas Aditivas (sumables en cualquier dimensión):**
-  * `OrderQuantity`: Unidades vendidas.
-  * `ExtendedAmount`: Monto bruto (`OrderQuantity * UnitPrice`).
-  * `DiscountAmount`: Descuento total (`ExtendedAmount * UnitPriceDiscountPct`).
-  * `SalesAmount`: Monto neto de venta (`ExtendedAmount - DiscountAmount`).
+* **Hechos Aditivos (se pueden sumar por todas las dimensiones):**
+  * `OrderQuantity`: Cantidad de unidades ordenadas.
+  * `ExtendedAmount`: Monto extendido (`OrderQuantity * UnitPrice`).
+  * `DiscountAmount`: Valor del descuento (`ExtendedAmount * UnitPriceDiscountPct`).
+  * `SalesAmount`: Valor neto de la venta (`ExtendedAmount - DiscountAmount`).
   * `TotalProductCost`: Costo total (`OrderQuantity * ProductStandardCost`).
-  * `TaxAmt`: Impuesto prorrateado por línea según proporción de `LineTotal / SubTotal`.
-  * `Freight`: Flete prorrateado por línea según proporción de `LineTotal / SubTotal`.
-* **Medidas No Aditivas (requieren promedios o ponderación):**
-  * `UnitPrice`: Precio unitario facturado.
-  * `ProductStandardCost`: Costo estándar unitario vigente.
-  * `UnitPriceDiscountPct`: Porcentaje de descuento aplicado.
-* **Indicadores Derivados (BI):**
-  * `GrossMargin`: `SalesAmount - TotalProductCost`.
-  * `GrossMarginPct`: `(GrossMargin / SalesAmount) * 100`.
-* **`FactInternetSalesReason`:** Tabla sin medidas numéricas (*factless*); su indicador analítico es el conteo de órdenes/líneas asociadas por motivo.
+  * `TaxAmt`: Impuesto repartido por línea según `LineTotal / SubTotal`.
+  * `Freight`: Costo de envío repartido por línea según `LineTotal / SubTotal`.
+* **Hechos No Aditivos (precios y porcentajes que no se deben sumar directamente):**
+  * `UnitPrice`: Precio unitario de la venta.
+  * `ProductStandardCost`: Costo estándar unitario del producto.
+  * `UnitPriceDiscountPct`: Porcentaje de descuento por unidad.
+* **Indicadores Derivados:** Margen bruto (`SalesAmount - TotalProductCost`) y porcentaje de margen (`(Margen / SalesAmount) * 100`).
+* **`FactInternetSalesReason`:** Tabla de hechos sin hechos; no guarda columnas de medidas numéricas y sirve para contar cuántas compras tuvieron cada motivo.
 
 ---
 
@@ -53,21 +51,21 @@ etl_adventureworks_ciencia_datos/
 ├── .gitignore                  # Excluye credenciales locales (config.yml, .env) y caché
 ├── config.example.yml          # Plantilla de conexión (SQL Server -> SQL Server)
 ├── requirements.txt            # Dependencias Python (pandas, sqlalchemy, pyodbc, pyyaml)
-├── main.py                     # Orquestador del flujo completo Extract -> Transform -> Load
+├── main.py                     # Archivo principal que coordina el proceso ETL
 │
-├── etl/                        # Módulos del pipeline ETL
+├── etl/                        # Módulos del proceso ETL
 │   ├── __init__.py
-│   ├── extract.py              # Consultas SQL sobre AdventureWorks2025 (Sales, Production, Person, HR)
-│   ├── transform.py            # Generación de DimDate, mapeo de claves subrogadas y medidas
-│   ├── load.py                 # Inserción masiva en AdventureWorks_DW validando columnas destino
-│   └── utils_etl.py            # Conexión ODBC (Windows Auth) e inicialización del esquema
+│   ├── extract.py              # Consultas SQL sobre AdventureWorks2025
+│   ├── transform.py            # Generación de DimDate, claves suplentes, XML y medidas
+│   ├── load.py                 # Carga de tablas en AdventureWorks_DW
+│   └── utils_etl.py            # Conexión a SQL Server e inicialización de tablas
 │
-├── sql/                        # Scripts T-SQL
-│   └── 01_create_schema.sql    # Creación de las 15 tablas del Data Warehouse en SQL Server
+├── sql/                        # Scripts SQL
+│   └── 01_create_schema.sql    # Creación de las 15 tablas en AdventureWorks_DW
 │
 └── docs/
-    ├── DOCUMENTACION_TECNICA.md# Documentación detallada de dimensiones, hechos y arquitectura
-    └── informe_etl.tex         # Informe técnico formal en LaTeX (listo para compilar a PDF)
+    ├── DOCUMENTACION_TECNICA.md# Documentación detallada de dimensiones, hechos y carga
+    └── informe_etl.tex         # Informe técnico formal en LaTeX para compilar a PDF
 ```
 
 ---
@@ -87,7 +85,7 @@ py -3.11 -m pip install -r requirements.txt
 ```
 
 ### 3. Crear la base destino y configurar credenciales
-1. En **SSMS**, crea la base de datos destino (y opcionalmente ejecuta `sql/01_create_schema.sql`, aunque `main.py` también crea las tablas si no existen):
+1. En **SSMS**, crea la base de datos destino:
    ```sql
    CREATE DATABASE AdventureWorks_DW;
    ```
@@ -104,17 +102,17 @@ py -3.11 main.py
 
 ---
 
-## ✅ Validación de Carga en SQL Server
+## ✅ Verificación de Carga en SQL Server
 
-Resultados verificados en `AdventureWorks_DW` tras la ejecución completa del pipeline:
+Resultados comprobados en `AdventureWorks_DW` tras ejecutar el ETL:
 
-| Tabla | Rol | Registros cargados | Unidades vendidas |
+| Tabla | Función | Registros cargados | Unidades vendidas |
 | :--- | :--- | ---: | ---: |
 | `FactInternetSales` | Hechos — Ventas por Internet | 60,398 | 60,398 |
 | `FactResellerSales` | Hechos — Ventas por Revendedores | 60,919 | 214,516 |
 | `FactInternetSalesReason` | Hechos sin hechos — Motivos web | 64,515 | — |
-| `DimDate` | Dimensión tiempo (2011–2025) | 5,479 | — |
+| `DimDate` | Dimensión fecha (2011–2025) | 5,479 | — |
 | `DimProduct` | Dimensión producto | 504 | — |
-| `DimCustomer` | Dimensión clientes B2C | 19,119 | — |
-| `DimReseller` | Dimensión revendedores B2B | 1,336 | — |
+| `DimCustomer` | Dimensión clientes | 19,119 | — |
+| `DimReseller` | Dimensión revendedores | 1,336 | — |
 | `DimEmployee` | Dimensión empleados | 290 | — |

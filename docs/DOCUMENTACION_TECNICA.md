@@ -1,119 +1,110 @@
 # Documentación Técnica: Herramienta ETL y Modelo Dimensional
-## Data Marts de Ventas por Internet (Internet Sales) y Ventas por Revendedores (Reseller Sales)
+## Data Marts de Ventas por Internet y Ventas por Revendedores
 **Asignatura:** Ciencia de Datos  
 **Estudiantes:** Juan David Rincón López, Miguel Angel Castillo, Daniel Andrade Reyes  
 **Avance:** 50% (Herramienta ETL y Documentación de Dimensiones y Hechos)  
-**Motor de Bases de Datos:** Microsoft SQL Server (OLTP: `AdventureWorks2025` $\longrightarrow$ OLAP: `AdventureWorks_DW`)
+**Motor de Bases de Datos:** Microsoft SQL Server (`AdventureWorks2025` $\longrightarrow$ `AdventureWorks_DW`)
 
 ---
 
 ## 1. Introducción y Enfoque Metodológico
 
-El presente proyecto implementa una herramienta de Extracción, Transformación y Carga (ETL) programada en Python, diseñada para extraer los datos de la base de datos operacional de **AdventureWorks (OLTP)** y poblar un Data Warehouse dimensional en **Microsoft SQL Server (OLAP)** enfocado en dos procesos centrales de negocio:
-1. **Ventas por Internet (*Internet Sales*):** Comercialización minorista B2C directo al consumidor final.
-2. **Ventas por Revendedores (*Reseller Sales*):** Comercialización mayorista B2B a través de distribuidores y tiendas intermediarias.
+Este documento describe la herramienta de Extracción, Transformación y Carga (ETL) desarrollada en Python para pasar los datos desde la base de datos operacional **AdventureWorks2025** hacia la bodega de datos **AdventureWorks_DW** en **Microsoft SQL Server**, cubriendo dos procesos de negocio:
+1. **Ventas por Internet (*Internet Sales*):** Venta minorista en línea directa a clientes particulares.
+2. **Ventas por Revendedores (*Reseller Sales*):** Venta mayorista a tiendas distribuidoras gestionadas por vendedores.
 
-El diseño sigue rigurosamente el ciclo de vida dimensional de **Ralph Kimball** y la arquitectura en **Constelación de Hechos (*Fact Constellation*)**, asegurando la interoperabilidad de las métricas mediante **dimensiones conformadas**.
+El diseño sigue la metodología de 4 pasos de **Ralph Kimball** y se organiza en una **Constelación de Hechos**, conectando ambos procesos mediante **dimensiones conformadas**.
 
 ---
 
 ## 2. Matriz de Bus del Modelo de Ventas
 
-| Data Mart / Proceso de Negocio | DimDate | DimProduct | DimSalesTerritory | DimGeography | DimPromotion | DimCurrency | DimCustomer | DimReseller | DimEmployee | DimSalesReason |
+| Proceso / Tabla de Hechos | DimDate | DimProduct | DimSalesTerritory | DimGeography | DimPromotion | DimCurrency | DimCustomer | DimReseller | DimEmployee | DimSalesReason |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Ventas por Internet** (`FactInternetSales`) | **X** | **X** | **X** | **X** | **X** | **X** | **X** | | | **X\*** |
+| **Ventas por Internet** (`FactInternetSales`) | **X** | **X** | **X** | **X** | **X** | **X** | **X** | | | |
 | **Ventas por Revendedores** (`FactResellerSales`) | **X** | **X** | **X** | **X** | **X** | **X** | | **X** | **X** | |
-
-*\* Vinculada mediante la tabla de hechos sin hechos `FactInternetSalesReason`.*
+| **Motivos de Venta Web** (`FactInternetSalesReason`) | | | | | | | | | | **X** |
 
 ---
 
 ## 3. Dimensiones que Participan en el Modelo
 
 ### 3.1. Dimensiones Conformadas Compartidas
-* **`DimDate`**: Dimensión de tiempo con granularidad de día calendario precalculada (2011 a 2025). Juega tres roles (*Role-Playing Dimension*) simultáneos en las tablas de hechos:
-  * `OrderDateKey`: Fecha de expedición del pedido.
-  * `DueDateKey`: Fecha de vencimiento o entrega programada.
-  * `ShipDateKey`: Fecha real de despacho/envío.
-* **`DimProduct` (Esquema Copo de Nieve / *Snowflake*)**: Descompuesta en tres niveles jerárquicos normalizados para auditoría de categorías y subcategorías:
+* **`DimDate` (Múltiples roles de fecha):** Tabla prellenada con todos los días calendario desde 2011 hasta 2025 (5.479 días). Una misma tabla se conecta tres veces a las ventas:
+  * `OrderDateKey`: Fecha en que se hace el pedido.
+  * `DueDateKey`: Fecha límite de entrega o pago.
+  * `ShipDateKey`: Fecha en que se despacha el pedido.
+* **`DimProduct` y jerarquía en copo de nieve:** Dividida en tres tablas:
   $$\text{DimProduct} \;\longleftarrow\; \text{DimProductSubcategory} \;\longleftarrow\; \text{DimProductCategory}$$
-  Gestiona historial mediante técnicas de dimensiones lentamente cambiantes (**SCD Tipo 2**) con atributos `StartDate`, `EndDate` y `Status`.
-* **`DimSalesTerritory`**: Estructura territorial de ventas (Grupo continental, País y Región comercial).
-* **`DimGeography`**: Normaliza la localización física (Ciudad, Departamento/Estado, Código Postal y País), vinculando revendedores y clientes.
-* **`DimPromotion`**: Registra descuentos estacionales, promociones de volumen y ofertas (`DiscountPct`, tipo de promoción y vigencia).
-* **`DimCurrency`**: Catálogo de monedas de transacción internacional.
+  Incluye las columnas `StartDate`, `EndDate` y `Status` para manejar el historial de cambios en dimensiones que cambian lentamente (Tipo 2).
+* **`DimSalesTerritory` y `DimGeography`:** `DimSalesTerritory` organiza las ventas por región, país y grupo; `DimGeography` guarda las 683 ubicaciones únicas de ciudad, estado o provincia y código postal para ubicar clientes y tiendas.
+* **`DimPromotion`:** Catálogo de ofertas y descuentos (`DiscountPct`, tipo, categoría y vigencia).
+* **`DimCurrency`:** Catálogo de 105 monedas internacionales.
 
 ### 3.2. Dimensiones Específicas por Canal
-* **`DimCustomer` (Exclusiva de Internet Sales)**: Perfil sociodemográfico del cliente particular (nombre, género, fecha de nacimiento, estado civil, ingresos estimados y nivel educativo) construido a partir de la desnormalización de las tablas del esquema `Person`.
-* **`DimReseller` (Exclusiva de Reseller Sales)**: Registro de empresas y tiendas distribuidoras mayoristas (tipo de negocio, número de empleados y volumen de ventas anuales).
-* **`DimEmployee` (Exclusiva de Reseller Sales)**: Empleados del departamento de ventas asignados a órdenes comerciales, incorporando jerarquía organizacional.
-* **`DimSalesReason` (Internet Sales)**: Catálogo de justificaciones de compra (precio, recomendación, publicidad, calidad).
+* **`DimCustomer` (Ventas por Internet):** Guarda los datos de los 19.119 clientes particulares: nombre, correo, teléfono, dirección y datos de encuesta (`BirthDate`, `DateFirstPurchase`, `MaritalStatus`, `Gender`, `TotalChildren`, `Education`, `Occupation`, `YearlyIncome`).
+* **`DimReseller` (Ventas por Revendedores):** Guarda las 1.336 cuentas comerciales asociadas a 701 tiendas mayoristas: nombre, tipo de negocio (`BusinessType`), número de empleados, ventas e ingresos anuales, año de apertura, teléfono y dirección.
+* **`DimEmployee` (Ventas por Revendedores):** Guarda los 290 empleados con cargo, departamento, correo, teléfono, fechas de nacimiento/contratación y territorio comercial asignado (`SalesTerritoryKey`).
+* **`DimSalesReason` (Ventas por Internet):** Catálogo de los 10 motivos de compra (por precio, promoción, reseña, calidad, etc.).
 
 ### 3.3. Dimensión Degenerada
-* **`SalesOrderNumber`**: Número de factura u orden de compra. No reside en una tabla dimensional independiente sino directamente como atributo de contexto y clave primaria compuesta en las tablas de hechos.
+* **`SalesOrderNumber`:** Número de pedido o factura que agrupa los productos de una misma compra, guardado directamente en las tablas de hechos sin tener una tabla de dimensión propia.
 
 ---
 
 ## 4. Nivel de Granularidad de los Datos
 
-* **`FactInternetSales` y `FactResellerSales`**:
-  * **Nivel atómico**: **Una línea individual facturada dentro de una orden de pedido** (*Sales Order Line Item*).
-  * **Clave de Granularidad**: Par compuesto degenerado `(SalesOrderNumber, SalesOrderLineNumber)` originado desde `(SalesOrderID, SalesOrderDetailID)` en el sistema OLTP.
-* **`FactInternetSalesReason`**:
-  * **Nivel atómico**: **La asociación individual entre una línea de orden de internet y un motivo comercial de compra**.
-  * Clave compuesta: `(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)`.
+* **`FactInternetSales` y `FactResellerSales`:**
+  * **Nivel de detalle:** **Una línea individual facturada dentro de una orden de pedido**.
+  * **Clave primaria compuesta:** `(SalesOrderNumber, SalesOrderLineNumber)`, tomada de `SalesOrderNumber` y `SalesOrderDetailID` en `AdventureWorks2025`.
+  * **Separación de canales:** `OnlineOrderFlag = 1` va a `FactInternetSales` y `OnlineOrderFlag = 0` va a `FactResellerSales`.
+* **`FactInternetSalesReason` (Tabla de hechos sin hechos):**
+  * **Nivel de detalle:** **Cada combinación entre una línea de orden por internet y un motivo de compra**, identificada por `(SalesOrderNumber, SalesOrderLineNumber, SalesReasonKey)`.
 
 ---
 
 ## 5. Indicadores y Medidas de las Tablas de Hechos
 
-### 5.1. Medidas Aditivas
-Se pueden agregar y sumar a través de cualquier dimensión (tiempo, cliente, geografía o producto):
-
-1. **`OrderQuantity`**: Unidades físicas ordenadas del producto.
-2. **`ExtendedAmount`**: Importe bruto de venta:
+### 5.1. Hechos Aditivos (se pueden sumar por todas las dimensiones)
+1. **`OrderQuantity`:** Cantidad ordenada en la línea de venta.
+2. **`ExtendedAmount`:** Monto extendido antes de descuento:
    $$\text{ExtendedAmount} = \text{OrderQuantity} \times \text{UnitPrice}$$
-3. **`DiscountAmount`**: Valor monetario total del descuento concedido:
+3. **`DiscountAmount`:** Descuento aplicado en la línea:
    $$\text{DiscountAmount} = \text{ExtendedAmount} \times \text{UnitPriceDiscountPct}$$
-4. **`SalesAmount`**: Monto neto comercial facturado:
+4. **`SalesAmount`:** Valor neto de la venta:
    $$\text{SalesAmount} = \text{ExtendedAmount} - \text{DiscountAmount}$$
-5. **`TotalProductCost`**: Costo de adquisición o fabricación:
+5. **`TotalProductCost`:** Costo total del producto vendido:
    $$\text{TotalProductCost} = \text{OrderQuantity} \times \text{ProductStandardCost}$$
-6. **`TaxAmt`**: Impuesto proporcional prorrateado por línea según el peso del `LineTotal`:
-   $$\text{TaxAmt}_{\text{línea}} = \text{TaxAmt}_{\text{cabecera}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right)$$
-7. **`Freight`**: Flete de transporte prorrateado por línea:
-   $$\text{Freight}_{\text{línea}} = \text{Freight}_{\text{cabecera}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right)$$
+6. **`TaxAmt` y `Freight`:** Impuestos y costo de envío repartidos desde el encabezado de la orden entre sus líneas según el peso de cada línea:
+   $$\text{TaxAmt}_{\text{línea}} = \text{TaxAmt}_{\text{orden}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right), \qquad \text{Freight}_{\text{línea}} = \text{Freight}_{\text{orden}} \times \left(\frac{\text{LineTotal}}{\text{SubTotal}}\right)$$
 
-### 5.2. Medidas No Aditivas / Semi-Aditivas y Atributos Numéricos
-No deben sumarse directamente; requieren cálculo ponderado o funciones `AVG`, `MIN`, `MAX`:
-* **`UnitPrice`**: Precio unitario de lista pactado en la transacción.
-* **`ProductStandardCost`**: Costo estándar unitario del producto al momento de la venta.
-* **`UnitPriceDiscountPct`**: Porcentaje unitario de rebaja ($0.00$ a $1.00$).
+### 5.2. Hechos No Aditivos (no se deben sumar directamente)
+Precios unitarios y porcentajes que deben analizarse con promedios, mínimos o máximos:
+* **`UnitPrice`:** Precio unitario de la venta.
+* **`ProductStandardCost`:** Costo estándar unitario del producto.
+* **`UnitPriceDiscountPct`:** Porcentaje de descuento por unidad.
 
-### 5.3. Indicadores Derivados para Inteligencia de Negocios
-* **Margen Bruto (*Gross Margin*)**: $\text{GrossMargin} = \text{SalesAmount} - \text{TotalProductCost}$
-* **Porcentaje de Margen (*Gross Margin %*)**: $\text{GrossMarginPct} = \frac{\text{SalesAmount} - \text{TotalProductCost}}{\text{SalesAmount}} \times 100\%$
-* **Ticket Promedio por Orden**: $\text{AOV} = \frac{\sum \text{SalesAmount}}{\text{COUNT}(\text{DISTINCT } \text{SalesOrderNumber})}$
-
-### 5.4. `FactInternetSalesReason` (*Factless Fact Table*)
-No contiene columnas numéricas. Su función analítica es servir de puente relacional para la métrica de recuento de frecuencia:
-$$\text{FrecuenciaMotivo} = \text{COUNT}(\text{DISTINCT } \text{SalesOrderNumber})$$
+### 5.3. Indicadores Derivados y Conteo de Motivos
+* **Margen bruto:** $\text{SalesAmount} - \text{TotalProductCost}$
+* **Porcentaje de margen:** $\frac{\text{SalesAmount} - \text{TotalProductCost}}{\text{SalesAmount}} \times 100\%$
+* **`FactInternetSalesReason`:** Al ser una tabla de hechos sin hechos, no tiene columnas de medidas numéricas; sirve para contar cuántas órdenes o líneas tuvieron cada motivo de compra.
 
 ---
 
-## 6. Arquitectura del Pipeline ETL en Python
+## 6. Estructura del Programa ETL en Python
 
-El paquete se organiza en módulos desacoplados:
-* `etl/extract.py`: Consultas parametrizadas sobre `AdventureWorks2025` (OLTP) en SQL Server (incluyendo tasas de cambio de `Sales.CurrencyRate`, direcciones de `Person.Address` y columnas XML `Demographics`).
-* `etl/transform.py`: Generación de `DimDate`, decodificación de encuestas XML (`IndividualSurvey` y `StoreSurvey`), mapeo geográfico hacia `DimGeography`, resolución de claves sustitutas (*Surrogate Keys*) y cálculo de métricas financieras con Pandas.
-* `etl/load.py`: Cargas masivas en `AdventureWorks_DW` (OLAP) validando columnas destino contra SQL Server mediante SQLAlchemy con `fast_executemany=True`.
-* `etl/utils_etl.py`: Conexiones ODBC nativas con autenticación integrada de Windows e inicialización de DDL (`sql/01_create_schema.sql`).
+* `sql/01_create_schema.sql`: Script SQL que crea las 12 dimensiones y 3 tablas de hechos en `AdventureWorks_DW`.
+* `etl/utils_etl.py`: Abre las conexiones a SQL Server con autenticación de Windows y verifica el esquema destino.
+* `etl/extract.py`: Extrae las tablas operacionales de `AdventureWorks2025` (incluyendo monedas desde `Sales.CurrencyRate`, direcciones de `Person.Address` y columnas XML `Demographics`).
+* `etl/transform.py`: Genera `DimDate`, lee las encuestas XML, conecta `DimGeography` y las claves suplentes, y calcula las medidas por línea.
+* `etl/load.py`: Inserta los datos en `AdventureWorks_DW` revisando las columnas válidas de cada tabla destino.
+* `main.py`: Coordina la carga ordenada (primero dimensiones, luego hechos).
 
 ---
 
-## 7. Resultados de Validación en SQL Server
+## 7. Resultados Verificados en SQL Server
 
-* **`FactInternetSales`:** `60,398` líneas (`27,659` órdenes, `60,398` unidades, `$29,358,677.89` netos en 6 divisas reales).
-* **`FactResellerSales`:** `60,919` líneas (`3,806` órdenes, `214,516` unidades, `$80,487,295.36` netos entre `635` revendedores activos y `17` vendedores en 5 divisas reales).
-* **`FactInternetSalesReason`:** `64,515` registros asociados a 7 motivos comerciales.
+* **`FactInternetSales`:** `60,398` líneas (`27,659` órdenes, `60,398` unidades, `$29,358,677.89` netos en 6 monedas reales).
+* **`FactResellerSales`:** `60,919` líneas (`3,806` órdenes, `214,516` unidades, `$80,487,295.36` netos entre `635` tiendas activas y `17` vendedores en 5 monedas reales).
+* **`FactInternetSalesReason`:** `64,515` registros asociados a 7 motivos de compra.
 * **Informe formal en LaTeX:** Disponible en [`docs/informe_etl.tex`](informe_etl.tex).
