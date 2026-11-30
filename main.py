@@ -48,7 +48,7 @@ def run_pipeline():
         # DimGeography
         raw_geo = extract.extract_geography(oltp_conn)
         df_geo = transform.transform_geography(raw_geo, lookups["territory"])
-        load.load_dimension(df_geo, "DimGeography", dwh_conn, identity_col="GeographyKey")
+        lookups["geography"] = load.load_dimension(df_geo, "DimGeography", dwh_conn, identity_col="GeographyKey")
         
         # Jerarquía DimProduct (Snowflake)
         raw_cat, raw_subcat, raw_prod = extract.extract_product_hierarchy(oltp_conn)
@@ -88,7 +88,7 @@ def run_pipeline():
         
         # DimCustomer (Internet Sales)
         raw_cust = extract.extract_customers(oltp_conn)
-        df_cust = transform.transform_customers(raw_cust)
+        df_cust = transform.transform_customers(raw_cust, lookups["geography"])
         cust_to_load = df_cust.drop(columns=["customer_source_id"], errors="ignore")
         loaded_cust = load.load_dimension(cust_to_load, "DimCustomer", dwh_conn, identity_col="CustomerKey")
         lookups["customer"] = df_cust[["customer_source_id", "CustomerAlternateKey"]].merge(
@@ -98,7 +98,7 @@ def run_pipeline():
         
         # DimReseller (Reseller Sales)
         raw_reseller = extract.extract_resellers(oltp_conn)
-        df_reseller = transform.transform_resellers(raw_reseller)
+        df_reseller = transform.transform_resellers(raw_reseller, lookups["geography"])
         reseller_to_load = df_reseller.drop(columns=["reseller_source_id"], errors="ignore")
         loaded_reseller = load.load_dimension(reseller_to_load, "DimReseller", dwh_conn, identity_col="ResellerKey")
         lookups["reseller"] = df_reseller[["reseller_source_id", "ResellerAlternateKey"]].merge(
@@ -108,7 +108,7 @@ def run_pipeline():
         
         # DimEmployee (Reseller Sales)
         raw_emp = extract.extract_employees(oltp_conn)
-        df_emp = transform.transform_employees(raw_emp)
+        df_emp = transform.transform_employees(raw_emp, lookups["territory"])
         lookups["employee"] = load.load_dimension(df_emp, "DimEmployee", dwh_conn, identity_col="EmployeeKey")
         
         # DimSalesReason

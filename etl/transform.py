@@ -1,8 +1,59 @@
 import pandas as pd
 import numpy as np
 import logging
+import xml.etree.ElementTree as ET
 
 logger = logging.getLogger("ETL_AW")
+
+_YEARLY_INCOME_MAP = {
+    "0-25000": 20000.00,
+    "25001-50000": 40000.00,
+    "50001-75000": 60000.00,
+    "75001-100000": 90000.00,
+    "greater than 100000": 120000.00,
+}
+
+_BUSINESS_TYPE_MAP = {
+    "BM": "Value Added Reseller",
+    "BS": "Specialty Bike Shop",
+    "OS": "Warehouse",
+}
+
+def _parse_xml_tags(xml_str: str | None) -> dict[str, str]:
+    """Extrae etiquetas clave-valor desde la columna XML Demographics sin depender del namespace."""
+    if not xml_str or not isinstance(xml_str, str):
+        return {}
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return {}
+    return {
+        elem.tag.split("}", 1)[-1]: elem.text.strip()
+        for elem in root
+        if elem.text and elem.text.strip()
+    }
+
+def _parse_iso_date(val: str | None):
+    if not val:
+        return None
+    ts = pd.to_datetime(val.rstrip("Z"), errors="coerce")
+    return ts.date() if pd.notna(ts) else None
+
+def _parse_int(val: str | None):
+    if val is None:
+        return None
+    try:
+        return int(float(val))
+    except (ValueError, TypeError):
+        return None
+
+def _parse_float(val: str | None):
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return None
 
 def transform_date(start_date: str = "2011-01-01", end_date: str = "2025-12-31") -> pd.DataFrame:
     logger.info(f"Generando dimensión fecha calendario entre {start_date} y {end_date}...")
@@ -119,7 +170,40 @@ def transform_currencies(df: pd.DataFrame) -> pd.DataFrame:
         "name": "CurrencyName"
     })
 
-def transform_customers(df: pd.DataFrame) -> pd.DataFrame:
+def _map_geography_key(df_out: pd.DataFrame, df_geo_loaded: pd.DataFrame | None) -> pd.DataFrame:
+    """Asigna GeographyKey desde DimGeography usando City + StateProvinceCode + PostalCode."""
+    if df_geo_loaded is None or df_geo_loaded.empty:
+        df_out["GeographyKey"] = None
+        return df_out
+
+    geo_map = df_geo_loaded[["GeographyKey", "City", "StateProvinceCode", "PostalCode"]].dropna(
+        subset=["City", "StateProvinceCode", "PostalCode"]
+    ).copy()
+    for col in ("City", "StateProvinceCode", "PostalCode"):
+        geo_map[col] = geo_map[col].astype(str).str.strip()
+
+    has_addr = df_out["city"].notna() & df_out["stateprovincecode"].notna() & df_out["postalcode"].notna()
+    df_out["_city_k"] = df_out["city"].where(has_addr, "").astype(str).str.strip()
+    df_out["_state_k"] = df_out["stateprovincecode"].where(has_addr, "").astype(str).str.strip()
+    df_out["_zip_k"] = df_out["postalcode"].where(has_addr, "").astype(str).str.strip()
+
+    df_out = df_out.merge(
+        geo_map,
+        left_on=["_city_k", "_state_k", "_zip_k"],
+        right_on=["City", "StateProvinceCode", "PostalCode"],
+        how="left"
+    )
+    df_out["GeographyKey"] = pd.Series(
+        [int(x) if pd.notna(x) else None for x in df_out["GeographyKey"]],
+        index=df_out.index,
+        dtype=object
+    )
+    return df_out.drop(
+        columns=["_city_k", "_state_k", "_zip_k", "City", "StateProvinceCode", "PostalCode"],
+        errors="ignore"
+    )
+
+def transform_customers(df: pd.DataFrame, df_geo_loaded: pd.DataFrame | None = None) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
         "customerid": "customer_source_id",
@@ -129,31 +213,46 @@ def transform_customers(df: pd.DataFrame) -> pd.DataFrame:
         "middlename": "MiddleName",
         "lastname": "LastName",
         "emailaddress": "EmailAddress",
-        "phonenumber": "Phone"
+        "phonenumber": "Phone",
+        "addressline1": "AddressLine1",
+        "addressline2": "AddressLine2"
     })
-    df_out["Education"] = "Bachelors"
-    df_out["Occupation"] = "Professional"
-    df_out["TotalChildren"] = 0
-    df_out["YearlyIncome"] = 50000.00
-    df_out["GeographyKey"] = None
-    return df_out.drop_duplicates(subset=["CustomerAlternateKey"])
+    df_out = df_out.drop_duplicates(subset=["CustomerAlternateKey"])
+    df_out = _map_geography_key(df_out, df_geo_loaded)
 
-def transform_resellers(df: pd.DataFrame) -> pd.DataFrame:
+    parsed = [_parse_xml_tags(x) for x in df_out.get("demographics_xml", [None] * len(df_out))]
+    df_out["BirthDate"] = pd.Series([_parse_iso_date(d.get("BirthDate")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["DateFirstPurchase"] = pd.Series([_parse_iso_date(d.get("DateFirstPurchase")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["MaritalStatus"] = pd.Series([d.get("MaritalStatus")[:1] if d.get("MaritalStatus") else None for d in parsed], index=df_out.index, dtype=object)
+    df_out["Gender"] = pd.Series([d.get("Gender")[:1] if d.get("Gender") else None for d in parsed], index=df_out.index, dtype=object)
+    df_out["TotalChildren"] = pd.Series([_parse_int(d.get("TotalChildren")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["Education"] = pd.Series([d.get("Education") for d in parsed], index=df_out.index, dtype=object)
+    df_out["Occupation"] = pd.Series([d.get("Occupation") for d in parsed], index=df_out.index, dtype=object)
+    df_out["YearlyIncome"] = pd.Series([_YEARLY_INCOME_MAP.get(d.get("YearlyIncome")) for d in parsed], index=df_out.index, dtype=object)
+    return df_out
+
+def transform_resellers(df: pd.DataFrame, df_geo_loaded: pd.DataFrame | None = None) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
-        "storeid": "reseller_source_id",
+        "customerid": "reseller_source_id",
         "accountnumber": "ResellerAlternateKey",
-        "store_name": "ResellerName"
+        "store_name": "ResellerName",
+        "phonenumber": "Phone",
+        "addressline1": "AddressLine1",
+        "addressline2": "AddressLine2"
     })
-    df_out["BusinessType"] = "Warehouse"
-    df_out["NumberEmployees"] = 25
-    df_out["AnnualSales"] = 300000.00
-    df_out["AnnualRevenue"] = 30000.00
-    df_out["YearOpened"] = 2000
-    df_out["GeographyKey"] = None
-    return df_out.drop_duplicates(subset=["ResellerAlternateKey"])
+    df_out = df_out.drop_duplicates(subset=["ResellerAlternateKey"])
+    df_out = _map_geography_key(df_out, df_geo_loaded)
 
-def transform_employees(df: pd.DataFrame) -> pd.DataFrame:
+    parsed = [_parse_xml_tags(x) for x in df_out.get("demographics_xml", [None] * len(df_out))]
+    df_out["BusinessType"] = pd.Series([_BUSINESS_TYPE_MAP.get(d.get("BusinessType"), d.get("BusinessType")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["NumberEmployees"] = pd.Series([_parse_int(d.get("NumberEmployees")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["AnnualSales"] = pd.Series([_parse_float(d.get("AnnualSales")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["AnnualRevenue"] = pd.Series([_parse_float(d.get("AnnualRevenue")) for d in parsed], index=df_out.index, dtype=object)
+    df_out["YearOpened"] = pd.Series([_parse_int(d.get("YearOpened")) for d in parsed], index=df_out.index, dtype=object)
+    return df_out
+
+def transform_employees(df: pd.DataFrame, df_territory_loaded: pd.DataFrame | None = None) -> pd.DataFrame:
     df_out = df.copy()
     df_out = df_out.rename(columns={
         "employeeid": "EmployeeAlternateKey",
@@ -162,10 +261,25 @@ def transform_employees(df: pd.DataFrame) -> pd.DataFrame:
         "jobtitle": "Title",
         "hiredate": "HireDate",
         "birthdate": "BirthDate",
+        "emailaddress": "EmailAddress",
+        "phonenumber": "Phone",
         "department_name": "DepartmentName"
     })
-    df_out["SalesTerritoryKey"] = None
-    return df_out.drop_duplicates(subset=["EmployeeAlternateKey"])
+    df_out = df_out.drop_duplicates(subset=["EmployeeAlternateKey"])
+    if df_territory_loaded is not None and not df_territory_loaded.empty:
+        df_out = df_out.merge(
+            df_territory_loaded[["TerritoryAlternateKey", "SalesTerritoryKey"]],
+            left_on="territoryid", right_on="TerritoryAlternateKey", how="left"
+        )
+        df_out["SalesTerritoryKey"] = pd.Series(
+            [int(x) if pd.notna(x) else None for x in df_out["SalesTerritoryKey"]],
+            index=df_out.index,
+            dtype=object
+        )
+        df_out = df_out.drop(columns=["TerritoryAlternateKey"], errors="ignore")
+    else:
+        df_out["SalesTerritoryKey"] = None
+    return df_out
 
 def transform_fact_sales(
     df_headers: pd.DataFrame,
@@ -244,7 +358,16 @@ def transform_fact_sales(
         
     # Moneda
     curr_lookup = lookups.get("currency")
-    merged["CurrencyKey"] = 1
+    if curr_lookup is not None and not curr_lookup.empty and "currency_code" in merged.columns:
+        curr_map = curr_lookup[["CurrencyAlternateKey", "CurrencyKey"]].copy()
+        curr_map["CurrencyAlternateKey"] = curr_map["CurrencyAlternateKey"].astype(str).str.strip()
+        merged["currency_code"] = merged["currency_code"].astype(str).str.strip()
+        merged = merged.merge(
+            curr_map,
+            left_on="currency_code", right_on="CurrencyAlternateKey", how="left"
+        )
+    else:
+        merged["CurrencyKey"] = 1
     
     # Claves específicas por canal
     if is_internet:

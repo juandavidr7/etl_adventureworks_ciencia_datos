@@ -67,13 +67,17 @@ def extract_customers(oltp_conn: Engine) -> pd.DataFrame:
         SELECT 
             c.CustomerID, c.AccountNumber, c.TerritoryID,
             p.Title, p.FirstName, p.MiddleName, p.LastName,
+            CAST(p.Demographics AS NVARCHAR(MAX)) AS demographics_xml,
             ea.EmailAddress, pp.PhoneNumber,
-            bea.AddressID
+            bea.AddressID, a.AddressLine1, a.AddressLine2,
+            a.City, sp.StateProvinceCode, a.PostalCode
         FROM Sales.Customer c
         JOIN Person.Person p ON c.PersonID = p.BusinessEntityID
         LEFT JOIN Person.EmailAddress ea ON p.BusinessEntityID = ea.BusinessEntityID
         LEFT JOIN Person.PersonPhone pp ON p.BusinessEntityID = pp.BusinessEntityID
         LEFT JOIN Person.BusinessEntityAddress bea ON p.BusinessEntityID = bea.BusinessEntityID
+        LEFT JOIN Person.Address a ON bea.AddressID = a.AddressID
+        LEFT JOIN Person.StateProvince sp ON a.StateProvinceID = sp.StateProvinceID
         WHERE c.PersonID IS NOT NULL;
     """
     return _normalize_cols(pd.read_sql_query(query, oltp_conn))
@@ -84,13 +88,20 @@ def extract_resellers(oltp_conn: Engine) -> pd.DataFrame:
         SELECT 
             s.BusinessEntityID AS storeid,
             s.Name AS store_name,
+            CAST(s.Demographics AS NVARCHAR(MAX)) AS demographics_xml,
             c.CustomerID,
             c.AccountNumber,
             c.TerritoryID,
-            bea.AddressID
+            pp.PhoneNumber,
+            bea.AddressID, a.AddressLine1, a.AddressLine2,
+            a.City, sp.StateProvinceCode, a.PostalCode
         FROM Sales.Store s
         JOIN Sales.Customer c ON s.BusinessEntityID = c.StoreID
-        LEFT JOIN Person.BusinessEntityAddress bea ON s.BusinessEntityID = bea.BusinessEntityID;
+        LEFT JOIN Person.BusinessEntityContact bec ON s.BusinessEntityID = bec.BusinessEntityID
+        LEFT JOIN Person.PersonPhone pp ON bec.PersonID = pp.BusinessEntityID
+        LEFT JOIN Person.BusinessEntityAddress bea ON s.BusinessEntityID = bea.BusinessEntityID
+        LEFT JOIN Person.Address a ON bea.AddressID = a.AddressID
+        LEFT JOIN Person.StateProvince sp ON a.StateProvinceID = sp.StateProvinceID;
     """
     return _normalize_cols(pd.read_sql_query(query, oltp_conn))
 
@@ -101,10 +112,13 @@ def extract_employees(oltp_conn: Engine) -> pd.DataFrame:
             e.BusinessEntityID AS employeeid,
             p.FirstName, p.LastName,
             e.JobTitle, e.HireDate, e.BirthDate,
+            ea.EmailAddress, pp.PhoneNumber,
             sp.TerritoryID,
             d.Name AS department_name
         FROM HumanResources.Employee e
         JOIN Person.Person p ON e.BusinessEntityID = p.BusinessEntityID
+        LEFT JOIN Person.EmailAddress ea ON p.BusinessEntityID = ea.BusinessEntityID
+        LEFT JOIN Person.PersonPhone pp ON p.BusinessEntityID = pp.BusinessEntityID
         LEFT JOIN Sales.SalesPerson sp ON e.BusinessEntityID = sp.BusinessEntityID
         LEFT JOIN HumanResources.EmployeeDepartmentHistory edh ON e.BusinessEntityID = edh.BusinessEntityID AND edh.EndDate IS NULL
         LEFT JOIN HumanResources.Department d ON edh.DepartmentID = d.DepartmentID;
@@ -117,11 +131,13 @@ def extract_sales_orders(oltp_conn: Engine, online_flag: int) -> tuple[pd.DataFr
     
     header_query = f"""
         SELECT 
-            SalesOrderID, SalesOrderNumber, RevisionNumber, OrderDate, DueDate, ShipDate,
-            Status, OnlineOrderFlag, CustomerID, SalesPersonID, TerritoryID,
-            CurrencyRateID, SubTotal, TaxAmt, Freight, TotalDue
-        FROM Sales.SalesOrderHeader
-        WHERE OnlineOrderFlag = {online_flag};
+            soh.SalesOrderID, soh.SalesOrderNumber, soh.RevisionNumber, soh.OrderDate, soh.DueDate, soh.ShipDate,
+            soh.Status, soh.OnlineOrderFlag, soh.CustomerID, soh.SalesPersonID, soh.TerritoryID,
+            soh.CurrencyRateID, COALESCE(cr.ToCurrencyCode, 'USD') AS currency_code,
+            soh.SubTotal, soh.TaxAmt, soh.Freight, soh.TotalDue
+        FROM Sales.SalesOrderHeader AS soh
+        LEFT JOIN Sales.CurrencyRate AS cr ON soh.CurrencyRateID = cr.CurrencyRateID
+        WHERE soh.OnlineOrderFlag = {online_flag};
     """
     df_headers = _normalize_cols(pd.read_sql_query(header_query, oltp_conn))
     
