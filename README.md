@@ -66,7 +66,8 @@ etl_adventureworks_ciencia_datos/
 │   └── 01_create_schema.sql    # Creación de las 15 tablas del Data Warehouse en SQL Server
 │
 └── docs/
-    └── DOCUMENTACION_TECNICA.md# Documentación detallada de dimensiones, hechos y arquitectura
+    ├── DOCUMENTACION_TECNICA.md# Documentación detallada de dimensiones, hechos y arquitectura
+    └── informe_etl.tex         # Informe técnico formal en LaTeX (listo para compilar a PDF)
 ```
 
 ---

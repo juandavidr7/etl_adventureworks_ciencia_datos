@@ -1,7 +1,7 @@
 # Documentación Técnica: Herramienta ETL y Modelo Dimensional
 ## Data Marts de Ventas por Internet (Internet Sales) y Ventas por Revendedores (Reseller Sales)
-**Asignatura:** Bases de Datos Avanzadas / Inteligencia de Negocios  
-**Fecha de Entrega:** 18 de Noviembre  
+**Asignatura:** Ciencia de Datos  
+**Estudiantes:** Juan David Rincón López, Miguel Angel Castillo, Daniel Andrade Reyes  
 **Avance:** 50% (Herramienta ETL y Documentación de Dimensiones y Hechos)  
 **Motor de Bases de Datos:** Microsoft SQL Server (OLTP: `AdventureWorks2025` $\longrightarrow$ OLAP: `AdventureWorks_DW`)
 
@@ -104,7 +104,16 @@ $$\text{FrecuenciaMotivo} = \text{COUNT}(\text{DISTINCT } \text{SalesOrderNumber
 ## 6. Arquitectura del Pipeline ETL en Python
 
 El paquete se organiza en módulos desacoplados:
-* `etl/extract.py`: Consultas parametrizadas sobre `AdventureWorks2025` (OLTP) en SQL Server.
-* `etl/transform.py`: Limpieza, resolución de claves sustitutas (*Surrogate Keys*) y cálculo de métricas financieras con Pandas.
-* `etl/load.py`: Cargas masivas en `AdventureWorks_DW` (OLAP) utilizando SQLAlchemy con `fast_executemany=True` para máximo rendimiento en SQL Server.
-* `etl/utils_etl.py`: Conexiones ODBC nativas con autenticación integrada de Windows e inicialización de DDL.
+* `etl/extract.py`: Consultas parametrizadas sobre `AdventureWorks2025` (OLTP) en SQL Server (incluyendo tasas de cambio de `Sales.CurrencyRate`, direcciones de `Person.Address` y columnas XML `Demographics`).
+* `etl/transform.py`: Generación de `DimDate`, decodificación de encuestas XML (`IndividualSurvey` y `StoreSurvey`), mapeo geográfico hacia `DimGeography`, resolución de claves sustitutas (*Surrogate Keys*) y cálculo de métricas financieras con Pandas.
+* `etl/load.py`: Cargas masivas en `AdventureWorks_DW` (OLAP) validando columnas destino contra SQL Server mediante SQLAlchemy con `fast_executemany=True`.
+* `etl/utils_etl.py`: Conexiones ODBC nativas con autenticación integrada de Windows e inicialización de DDL (`sql/01_create_schema.sql`).
+
+---
+
+## 7. Resultados de Validación en SQL Server
+
+* **`FactInternetSales`:** `60,398` líneas (`27,659` órdenes, `60,398` unidades, `$29,358,677.89` netos en 6 divisas reales).
+* **`FactResellerSales`:** `60,919` líneas (`3,806` órdenes, `214,516` unidades, `$80,487,295.36` netos entre `635` revendedores activos y `17` vendedores en 5 divisas reales).
+* **`FactInternetSalesReason`:** `64,515` registros asociados a 7 motivos comerciales.
+* **Informe formal en LaTeX:** Disponible en [`docs/informe_etl.tex`](informe_etl.tex).
